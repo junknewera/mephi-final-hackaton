@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Аудит отчётности</title>
+  <link rel="stylesheet" href="/static/style.css?v=desk">
+  <script src="/static/app.js?v=delivery" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell toolbar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        Аудит отчётности
+      </a>
+      <button id="switch-view" class="view-switch" type="button" aria-controls="setup results" hidden></button>
+    </div>
+  </header>
+  <main class="shell">
+    <section id="setup" class="intake-layout" aria-labelledby="setup-title">
+      <header class="view-heading intake-heading">
+        <h1 id="setup-title" tabindex="-1">Проверка комплекта</h1>
+        <p>Загрузите документы для проверки с Qwen или запустите локальный пример.</p>
+        <div role="status"><p id="link-notice" class="link-notice" hidden></p></div>
+      </header>
+      <div class="intake-desk">
+        <section class="panel upload-panel" aria-labelledby="own-title">
+          <div class="panel-heading">
+            <h2 id="own-title">Свои документы</h2>
+            <span id="upload-count" class="file-count" role="status">Выбрано 0 из 4</span>
+          </div>
+          <form id="upload" enctype="multipart/form-data">
+            <div class="fields">
+              <label class="file">
+                <span class="doc-icon format-word" aria-hidden="true"></span>
+                <span class="file-info">
+                  <span id="application-label" class="file-role">Заявка</span>
+                  <span class="file-name" hidden></span>
+                </span>
+                <span class="file-format" id="application-format">DOCX</span>
+                <span class="file-action" aria-hidden="true">Выбрать</span>
+                <input name="application" type="file" accept=".docx" aria-labelledby="application-label" aria-describedby="application-format" required>
+              </label>
+              <label class="file">
+                <span class="doc-icon format-word" aria-hidden="true"></span>
+                <span class="file-info">
+                  <span id="specification-label" class="file-role">Техническое задание</span>
+                  <span class="file-name" hidden></span>
+                </span>
+                <span class="file-format" id="specification-format">DOCX</span>
+                <span class="file-action" aria-hidden="true">Выбрать</span>
+                <input name="specification" type="file" accept=".docx" aria-labelledby="specification-label" aria-describedby="specification-format" required>
+              </label>
+              <label class="file">
+                <span class="doc-icon format-excel" aria-hidden="true"></span>
+                <span class="file-info">
+                  <span id="budget-label" class="file-role">Калькуляция</span>
+                  <span class="file-name" hidden></span>
+                </span>
+                <span class="file-format" id="budget-format">XLSX</span>
+                <span class="file-action" aria-hidden="true">Выбрать</span>
+                <input name="budget" type="file" accept=".xlsx" aria-labelledby="budget-label" aria-describedby="budget-format" required>
+              </label>
+              <label class="file">
+                <span class="doc-icon format-pdf" aria-hidden="true"></span>
+                <span class="file-info">
+                  <span id="report-label" class="file-role">Итоговый отчёт</span>
+                  <span class="file-name" hidden></span>
+                </span>
+                <span class="file-format" id="report-format">PDF</span>
+                <span class="file-action" aria-hidden="true">Выбрать</span>
+                <input name="report" type="file" accept=".pdf" aria-labelledby="report-label" aria-describedby="report-format" required>
+              </label>
+            </div>
+            <div class="form-actions">
+              <p class="hint">Файл до 12 МиБ, PDF до 20 страниц.</p>
+              <button type="submit" class="primary">Проверить комплект</button>
+            </div>
+          </form>
+        </section>
+        <section id="status" class="status" aria-label="Статус проверки" hidden>
+          <div role="status" aria-atomic="true">
+            <p id="status-text" tabindex="-1"></p>
+            <p id="status-detail" class="hint"></p>
+          </div>
+          <button id="retry" class="secondary" type="button" hidden>Повторить проверку</button>
+        </section>
+        <section class="example-strip" aria-labelledby="example-title">
+          <h2 id="example-title">Локальный синтетический пример</h2>
+          <form id="example">
+            <fieldset class="example-options">
+              <legend class="visually-hidden">Вариант примера</legend>
+              <label>
+                <input type="radio" name="example" value="sample" checked>
+                <span>С расхождениями</span>
+              </label>
+              <label>
+                <input type="radio" name="example" value="corrected">
+                <span>Исправленный</span>
+              </label>
+            </fieldset>
+            <button type="submit" class="secondary">Проверить пример</button>
+          </form>
+        </section>
+      </div>
+    </section>
+    <section id="results" aria-labelledby="result-title" hidden>
+      <header class="view-heading result-heading">
+        <h1 id="result-title" tabindex="-1">Результат проверки</h1>
+        <p id="result-source"></p>
+        <p id="result-summary"></p>
+      </header>
+      <div class="work-grid">
+        <div id="findings" class="findings"></div>
+        <aside class="panel details-panel" aria-labelledby="details-title">
+          <h2 id="details-title">Материалы проверки</h2>
+          <details open>
+            <summary>Проверенные документы</summary>
+            <div id="documents" class="detail-body"></div>
+          </details>
+          <details>
+            <summary>Сопоставление требований и работ</summary>
+            <div id="comparisons" class="detail-body"></div>
+          </details>
+          <details>
+            <summary>Проверка сумм</summary>
+            <div id="calculations" class="detail-body"></div>
+          </details>
+          <p id="execution" class="hint execution"></p>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <dialog id="source" aria-labelledby="source-title" aria-describedby="source-location">
+    <header class="dialog-header">
+      <div>
+        <h2 id="source-title">Источник</h2>
+        <p id="source-location" class="hint"></p>
+      </div>
+      <form method="dialog"><button class="secondary" autofocus>Закрыть</button></form>
+    </header>
+    <div id="source-body"></div>
+    <footer><a id="download" href="/">Скачать оригинал</a></footer>
+  </dialog>
+</body>
+</html>

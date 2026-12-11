@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!requirements.txt
+!auditor/
+!auditor/**/*.py
+!auditor/static/
+!auditor/static/*.css
+!auditor/static/*.js
+!auditor/static/*.html
+!examples/
+!examples/*/
+!examples/*/*.docx
+!examples/*/*.xlsx
+!examples/*/*.pdf
