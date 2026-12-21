@@ -3,6 +3,7 @@
 const $ = (selector) => document.querySelector(selector);
 const upload = $("#upload");
 const example = $("#example");
+const dateExample = $("#date-example");
 const statusPanel = $("#status");
 const retry = $("#retry");
 const dialog = $("#source");
@@ -30,6 +31,11 @@ const operations = {
   product: "Пересчёт произведения",
   sum: "Пересчёт суммы",
   equal: "Сверка значений",
+};
+const ocrLabels = {
+  local_http: "Локальный HTTP OCR",
+  tesseract: "Tesseract rus/eng",
+  tesseract_fallback: "Tesseract rus/eng · резерв после HTTP OCR",
 };
 
 function element(tag, value, className) {
@@ -59,7 +65,6 @@ function updateJobUrl(id) {
 
 function controls(value) {
   busy = value;
-  $("#upload-count").hidden = value && !upload.querySelector('input[type="file"]:valid');
   for (const control of document.querySelectorAll("form input, form button, #retry")) {
     if (!dialog.contains(control)) control.disabled = value;
   }
@@ -139,6 +144,7 @@ async function track(start) {
 function start(form) {
   if (busy) return;
   const body = new FormData(form);
+  if (form === upload && !body.has("mode")) body.set("mode", "rules");
   jobId = null;
   updateJobUrl(null);
   failedJob = false;
@@ -163,19 +169,58 @@ example.addEventListener("submit", (event) => {
   event.preventDefault();
   start(example);
 });
-upload.addEventListener("change", (event) => {
-  const input = event.target;
+dateExample.addEventListener("submit", (event) => {
+  event.preventDefault();
+  start(dateExample);
+});
+function showFile(input) {
   const name = input.files[0]?.name;
   const file = input.closest("label");
+  file.classList.toggle("has-file", Boolean(name));
   const filename = file.querySelector(".file-name");
   filename.textContent = name || "";
   filename.title = name || "";
   filename.hidden = !name;
   file.querySelector(".file-action").textContent = name ? "Заменить" : "Выбрать";
-  const selected = upload.querySelectorAll('input[type="file"]');
-  const count = [...selected].filter((field) => field.files.length).length;
-  $("#upload-count").textContent = `Выбрано ${count} из ${selected.length}`;
+}
+
+const primaryInputs = [...upload.querySelectorAll('input[type="file"]:not([required])')];
+function updateFileCounts() {
+  const count = upload.querySelectorAll('input[type="file"][required]:valid').length;
+  const primaryCount = primaryInputs.filter((input) => input.files.length).length;
+  $("#upload-count").textContent = `Выбрано ${count} из 4`;
+  $("#primary-count").textContent = primaryCount ? `выбрано ${primaryCount} из 4` : "необязательно";
+  $("#clear-primary").hidden = primaryCount === 0;
+}
+
+upload.addEventListener("change", (event) => {
+  if (event.target.type === "checkbox" && event.target.checked) {
+    const other = event.target.name === "mode" ? "ocr" : "mode";
+    upload.elements[other].checked = false;
+  }
+  if (event.target.type !== "file") return;
+  showFile(event.target);
+  updateFileCounts();
 });
+$("#clear-primary").addEventListener("click", () => {
+  for (const input of primaryInputs) {
+    input.value = "";
+    showFile(input);
+  }
+  updateFileCounts();
+});
+request("/api/options").then(({ qwen, local_ocr, demo }) => {
+  $("#advanced").hidden = !qwen && !local_ocr;
+  $("#use-qwen").hidden = !qwen;
+  $("#use-local-ocr").hidden = !local_ocr;
+  const dateOptions = [...dateExample.querySelectorAll("input")];
+  for (const option of dateOptions) option.closest("label").hidden = !demo.includes(option.value);
+  const firstExample = dateOptions.find((option) => demo.includes(option.value));
+  if (firstExample) {
+    firstExample.checked = true;
+    $("#date-examples").hidden = false;
+  }
+}).catch(() => {});
 switchView.addEventListener("click", () => showResult(results.hidden));
 retry.addEventListener("click", () => {
   if (!busy && jobId) {
@@ -184,7 +229,7 @@ retry.addEventListener("click", () => {
 });
 
 function formattedNumber(value) {
-  const [whole, fraction] = value.split(".");
+  const [whole, fraction] = String(value).split(".");
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f").replace("-", "−") +
     (fraction ? `,${fraction}` : "");
 }
@@ -195,7 +240,7 @@ function calculation(record) {
   const computed = formattedNumber(record.computed);
   const claimed = formattedNumber(record.claimed);
   const delta = formattedNumber(record.delta);
-  const sign = record.delta.startsWith("-") || record.matches ? "" : "+";
+  const sign = String(record.delta).startsWith("-") || record.matches ? "" : "+";
   const formula = record.operation === "equal" ? computed : `${expression} = ${computed}`;
   const block = element("div", undefined, "calculation");
   const values = element("p", undefined, "calculation-values");
@@ -231,7 +276,7 @@ function sourceLinks(ids, scope) {
     const ref = fragments.get(id);
     if (ref) list.append(evidenceLink(ref));
   }
-  if (scope) {
+  if (scope && documents.has(scope.document)) {
     const range = scope.pages === 1 ? "страница 1" : `страницы 1–${scope.pages}`;
     list.append(evidenceLink({
       doc: documents.get(scope.document),
@@ -242,9 +287,10 @@ function sourceLinks(ids, scope) {
 }
 
 function openSource({ doc, part }) {
+  const ocrSource = ocrLabels[doc.ocr_sources?.[part?.page]];
   $("#source-title").textContent = doc.name;
   $("#source-location").textContent = part
-    ? `${part.location}${part.ocr ? " · OCR rus/eng" : ""}`
+    ? `${part.location}${part.ocr ? ` · OCR: ${ocrSource || "Tesseract rus/eng"}` : ""}`
     : `${doc.role} · фрагментов: ${doc.fragments}${doc.pages ? ` · страниц: ${doc.pages}` : ""}`;
   $("#download").href = `${jobPath()}/documents/${doc.id}`;
   const content = $("#source-body");
@@ -257,11 +303,14 @@ function openSource({ doc, part }) {
     for (const cell of item.cells || []) {
       content.append(element("p", `${cell.location} · ${cell.text}`, "hint"));
     }
-    if (item.ocr) scans.add(item.page);
+    if (doc.ocr_pages.includes(item.page)) scans.add(item.page);
   }
   for (const page of scans) {
     const details = element("details", undefined, "panel");
-    details.append(element("summary", `Скан страницы ${page}`));
+    const engine = ocrLabels[doc.ocr_sources?.[page]];
+    const unreadable = doc.unverified_raster_pages?.includes(page);
+    details.append(element("summary", `Скан страницы ${page}${engine ? ` · ${engine}` : ""}` +
+      (unreadable ? " · нужна ручная сверка" : "")));
     const image = element("img", undefined, "scan");
     image.alt = `Скан: ${doc.name}, страница ${page}`;
     const scanUrl = `${jobPath()}/scan/${doc.id}/${page}`;
@@ -277,19 +326,27 @@ function openSource({ doc, part }) {
 
 function finding(item) {
   const block = element("article", undefined, "panel finding");
+  if (item.code) block.dataset.code = item.code;
   const head = element("header", undefined, "finding-head");
   const tags = element("div", undefined, "tags");
   const severity = element("span", `Серьёзность · ${levels[item.severity]}`, "tag");
   severity.dataset.level = item.severity;
   tags.append(severity, element("span", `Уверенность · ${levels[item.confidence]}`, "tag"));
   head.append(element("h2", labels[item.type]), tags);
-  const explanation = item.calculation ? calculationTitle(item.calculation) : item.explanation;
+  const explanation = !item.code && item.calculation ? calculationTitle(item.calculation) : item.explanation;
   block.append(head, element("p", explanation));
   if (item.calculation) block.append(calculation(item.calculation));
   const recommendation = element("p", undefined, "recommendation");
   recommendation.append(element("strong", "Рекомендация. "), item.recommendation);
   block.append(recommendation, sourceLinks(item.sources, item.scope));
   return block;
+}
+
+function findingsGroup(title, items, empty) {
+  const section = element("section", undefined, "finding-group");
+  section.append(element("h2", title, "finding-group-title"));
+  section.append(...(items.length ? items.map(finding) : [element("p", empty, "panel clear-result")]));
+  return section;
 }
 
 function render(job) {
@@ -305,27 +362,38 @@ function render(job) {
     }
   }
   const isReference = execution.source === "reference";
-  $("#result-source").textContent = isReference
-    ? "Источник результата: локальные правила синтетического примера (без Qwen)"
-    : `Источник результата: аудит с Qwen (${execution.model})`;
-  $("#execution").textContent = isReference
-    ? ""
-    : `Шагов: ${execution.steps} · вызовов инструментов: ${execution.tool_calls}`;
+  const isRules = execution.source === "rules";
+  const isQwen = execution.source === "qwen";
+  $("#result-source").textContent = isReference ? "Локальные правила синтетического примера (без Qwen)"
+    : isRules ? "Локальная проверка по правилам · CPU"
+      : `Аудит с Qwen (${execution.model})`;
+  $("#execution").textContent = isQwen
+    ? `Шагов: ${execution.steps} · вызовов инструментов: ${execution.tool_calls}`
+    : "Проверяются явные поля. Откройте источники и сверьте исходные документы по пунктам ручной проверки. Оценка выполненных работ и юридическая экспертиза требуют отдельной проверки.";
   $("#execution").hidden = isReference;
   const forms = { one: "замечание", few: "замечания", many: "замечаний" };
   const count = findings.length;
   const word = forms[new Intl.PluralRules("ru").select(count)] || forms.many;
   const findingsSummary = count ? `${count} ${word} · ` : "";
-  $("#result-summary").textContent = `${findingsSummary}Проверено фрагментов плана и сметы: ${coverage.reviewed} из ${coverage.required}`;
   const sorted = [...findings].sort((a, b) => ["high", "medium", "low"].indexOf(a.severity) -
     ["high", "medium", "low"].indexOf(b.severity));
-  $("#findings").replaceChildren(...(sorted.length ? sorted.map(finding) : [element("p", "Замечаний не выявлено.", "panel clear-result")]));
-  $("#comparisons").replaceChildren(...comparisons.map((item) => {
+  const manual = sorted.filter((item) => item.type === "manual");
+  const confirmed = sorted.filter((item) => item.type !== "manual");
+  $("#result-summary").textContent = isRules
+    ? `Подтверждённые расхождения: ${confirmed.length} · На ручную сверку: ${manual.length}`
+    : `${findingsSummary}Проверено фрагментов плана и сметы: ${coverage.reviewed} из ${coverage.required}`;
+  $("#findings").replaceChildren(
+    findingsGroup("Расхождения", confirmed, "По выполненным проверкам расхождений не найдено."),
+    ...(isRules || manual.length
+      ? [findingsGroup("Ручная сверка", manual, "Отдельных пунктов на ручную сверку нет.")]
+      : []),
+  );
+  $("#comparisons").replaceChildren(...(comparisons.length ? comparisons.map((item) => {
     const row = element("div", undefined, "detail-item");
     row.append(element("h3", labels[item.verdict]), element("p", item.explanation),
       sourceLinks([item.source, ...item.evidence]));
     return row;
-  }));
+  }) : [element("p", "Сопоставлений для этого комплекта нет.", "detail-item")]));
   $("#calculations").replaceChildren(...(calculations.length ? calculations.map((item) => {
     const row = element("div", undefined, "detail-item");
     row.append(element("h3", calculationTitle(item)), calculation(item), sourceLinks(item.sources));
@@ -337,6 +405,12 @@ function render(job) {
       (doc.ocr_pages.length ? ` · OCR: стр. ${doc.ocr_pages.join(", ")}` : ""), "hint"));
     return row;
   }));
+  const unreviewed = coverage.unreviewed || [];
+  $("#unreviewed-section").hidden = !unreviewed.length;
+  $("#unreviewed").replaceChildren(
+    element("p", "Эти фрагменты заявки, ТЗ или калькуляции не участвовали в завершённых формальных сверках.", "hint"),
+    sourceLinks(unreviewed),
+  );
   showResult(true);
 }
 

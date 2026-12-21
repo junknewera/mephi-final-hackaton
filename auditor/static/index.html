@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Аудит отчётности</title>
-  <link rel="stylesheet" href="/static/style.css?v=desk">
-  <script src="/static/app.js?v=delivery" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=rules">
+  <script src="/static/app.js?v=rules" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -22,7 +22,7 @@
     <section id="setup" class="intake-layout" aria-labelledby="setup-title">
       <header class="view-heading intake-heading">
         <h1 id="setup-title" tabindex="-1">Проверка комплекта</h1>
-        <p>Загрузите документы для проверки с Qwen или запустите локальный пример.</p>
+        <p>Проверка сумм, дат и первичных документов на этом компьютере.</p>
         <div role="status"><p id="link-notice" class="link-notice" hidden></p></div>
       </header>
       <div class="intake-desk">
@@ -74,6 +74,43 @@
                 <input name="report" type="file" accept=".pdf" aria-labelledby="report-label" aria-describedby="report-format" required>
               </label>
             </div>
+            <details class="upload-options">
+              <summary>Первичные документы <span id="primary-count" class="hint">необязательно</span></summary>
+              <div class="fields">
+                <label class="file">
+                  <span class="doc-icon format-pdf" aria-hidden="true"></span>
+                  <span class="file-info"><span id="act-label" class="file-role">Акт</span><span class="file-name" hidden></span></span>
+                  <span class="file-format">PDF</span><span class="file-action" aria-hidden="true">Выбрать</span>
+                  <input name="act" type="file" accept=".pdf" aria-labelledby="act-label">
+                </label>
+                <label class="file">
+                  <span class="doc-icon format-pdf" aria-hidden="true"></span>
+                  <span class="file-info"><span id="invoice-label" class="file-role">Счёт</span><span class="file-name" hidden></span></span>
+                  <span class="file-format">PDF</span><span class="file-action" aria-hidden="true">Выбрать</span>
+                  <input name="invoice" type="file" accept=".pdf" aria-labelledby="invoice-label">
+                </label>
+                <label class="file">
+                  <span class="doc-icon format-pdf" aria-hidden="true"></span>
+                  <span class="file-info"><span id="upd-label" class="file-role">УПД</span><span class="file-name" hidden></span></span>
+                  <span class="file-format">PDF</span><span class="file-action" aria-hidden="true">Выбрать</span>
+                  <input name="upd" type="file" accept=".pdf" aria-labelledby="upd-label">
+                </label>
+                <label class="file">
+                  <span class="doc-icon format-pdf" aria-hidden="true"></span>
+                  <span class="file-info"><span id="payment-label" class="file-role">Платёжное поручение</span><span class="file-name" hidden></span></span>
+                  <span class="file-format">PDF</span><span class="file-action" aria-hidden="true">Выбрать</span>
+                  <input name="payment" type="file" accept=".pdf" aria-labelledby="payment-label">
+                </label>
+              </div>
+              <button id="clear-primary" class="secondary" type="button" hidden>Убрать первичные документы</button>
+            </details>
+            <details id="advanced" class="upload-options" hidden>
+              <summary>Настройки проверки</summary>
+              <div class="settings">
+                <label id="use-local-ocr" hidden><input name="ocr" type="checkbox" value="local"> Использовать настроенный локальный HTTP OCR для сканов</label>
+                <label id="use-qwen" hidden><input name="mode" type="checkbox" value="qwen"> Использовать Qwen для четырёх основных документов</label>
+              </div>
+            </details>
             <div class="form-actions">
               <p class="hint">Файл до 12 МиБ, PDF до 20 страниц.</p>
               <button type="submit" class="primary">Проверить комплект</button>
@@ -88,7 +125,7 @@
           <button id="retry" class="secondary" type="button" hidden>Повторить проверку</button>
         </section>
         <section class="example-strip" aria-labelledby="example-title">
-          <h2 id="example-title">Локальный синтетический пример</h2>
+          <h2 id="example-title">Демо со сканом и пересчётом</h2>
           <form id="example">
             <fieldset class="example-options">
               <legend class="visually-hidden">Вариант примера</legend>
@@ -102,6 +139,17 @@
               </label>
             </fieldset>
             <button type="submit" class="secondary">Проверить пример</button>
+          </form>
+        </section>
+        <section id="date-examples" class="example-strip" aria-labelledby="date-example-title" hidden>
+          <h2 id="date-example-title">Дата фото · локальные правила</h2>
+          <form id="date-example">
+            <fieldset class="example-options">
+              <legend class="visually-hidden">Вариант проверки даты</legend>
+              <label hidden><input type="radio" name="example" value="05"><span>№05 · 09.06.2026</span></label>
+              <label hidden><input type="radio" name="example" value="06"><span>№06 · 11.06.2026</span></label>
+            </fieldset>
+            <button type="submit" class="secondary">Проверить дату</button>
           </form>
         </section>
       </div>
@@ -127,6 +175,10 @@
           <details>
             <summary>Проверка сумм</summary>
             <div id="calculations" class="detail-body"></div>
+          </details>
+          <details id="unreviewed-section" hidden>
+            <summary>Фрагменты вне автоматической проверки</summary>
+            <div id="unreviewed" class="detail-body"></div>
           </details>
           <p id="execution" class="hint execution"></p>
         </aside>

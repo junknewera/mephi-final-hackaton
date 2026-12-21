@@ -8,17 +8,20 @@ from time import monotonic, sleep
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from test_documents import mixed_pdf
+from test_documents import LONG_FOOTER, demo_with_long_footer, mixed_pdf
 
 from auditor.agent import AuditError, Qwen
-from auditor.documents import Document, Fragment
-from auditor.web import EXAMPLE_NAMES, EXAMPLES, create_app
+from auditor.documents import Document, Fragment, command
+from auditor.web import DEMO_NAMES, DEMO_ROOT, EXAMPLE_NAMES, EXAMPLES, create_app
 
 
-def example_upload(variant="sample"):
+def example_upload(variant="sample", mode="qwen"):
     return {
-        role: (io.BytesIO((EXAMPLES / variant / name).read_bytes()), name)
-        for role, name in EXAMPLE_NAMES.items()
+        "mode": mode,
+        **{
+            role: (io.BytesIO((EXAMPLES / variant / name).read_bytes()), name)
+            for role, name in EXAMPLE_NAMES.items()
+        },
     }
 
 
@@ -137,7 +140,7 @@ class WebTests(unittest.TestCase):
 
     @patch("auditor.web.load_document")
     def test_existing_job_retry_and_expiry(self, load):
-        load.side_effect = lambda role, name, _data: Document(
+        load.side_effect = lambda role, name, _data, **_kwargs: Document(
             role, name, [Fragment(f"{role}:1", "абзац 1", "Синтетический текст")]
         )
         initial = self.client.post("/api/jobs", data=example_upload())
@@ -603,14 +606,146 @@ class WebIntegrationTests(unittest.TestCase):
             )
 
     @patch.dict("os.environ", {}, clear=True)
-    def test_multipart_with_model_disabled_has_no_result(self):
+    def test_explicit_qwen_is_rejected_when_disabled(self):
         client = create_app().test_client()
-        path, state = self.start(client, example_upload())
-        self.assertEqual(state["status"], "failed", state)
-        self.assertIn("Аудит с Qwen выключен", state["error"])
-        self.assertNotIn("result", state)
-        self.assertEqual(client.post(f"{path}/retry").status_code, 202)
-        self.assertEqual(wait_for_job(client, path)["error"], state["error"])
+        response = client.post("/api/jobs", data=example_upload())
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Аудит с Qwen выключен", response.json["error"])
+
+    @patch.dict("os.environ", {"QWEN_BASE_URL": "http://127.0.0.1:1/v1"}, clear=True)
+    def test_cpu_default_with_qwen_configured_and_optional_pdfs(self):
+        def unexpected_model():
+            self.fail("Обычная загрузка обратилась к модели")
+
+        client = create_app(unexpected_model).test_client()
+        data = example_upload(mode="rules")
+        del data["mode"]
+        report = data["report"][0].getvalue()
+        data["act"] = (io.BytesIO(report), "Акт.pdf")
+        data["invoice"] = (io.BytesIO(), "")
+        path, state = self.start(client, data)
+        self.assertEqual(state["status"], "done", state)
+        self.assertEqual(state["result"]["execution"]["source"], "rules")
+        self.assertEqual(
+            {doc["id"] for doc in state["documents"]}, {*EXAMPLE_NAMES, "act"}
+        )
+        self.assertTrue(all(finding["code"] for finding in state["result"]["findings"]))
+        act = next(doc for doc in state["documents"] if doc["id"] == "act")
+        self.assertEqual(act["ocr_sources"], {"1": "tesseract"})
+        self.assertTrue(
+            any(fragment["id"].startswith("act:1:") for fragment in act["content"])
+        )
+        with client.get(f"{path}/documents/act") as original:
+            self.assertEqual(original.data, report)
+        with client.get(f"{path}/scan/act/1") as scan:
+            self.assertTrue(scan.data.startswith(b"\x89PNG"))
+
+    def test_ocr_url_cannot_be_chosen_by_upload(self):
+        client = create_app().test_client()
+        data = example_upload(mode="rules")
+        data["ocr"] = "http://127.0.0.1:14444/ocr"
+        self.assertEqual(client.post("/api/jobs", data=data).status_code, 400)
+
+    def test_date_demos_use_same_cpu_results_as_uploads(self):
+        def unexpected_model():
+            self.fail("Демо с датой обратилось к модели")
+
+        client = create_app(unexpected_model).test_client()
+        self.assertEqual(client.get("/api/options").json["demo"], ["05", "06"])
+        for variant, date, errors in (
+            ("05", "09.06.2026", {"photo_date"}),
+            ("06", "11.06.2026", set()),
+        ):
+            with self.subTest(variant=variant):
+                path, demo = self.start(client, {"example": variant})
+                self.assertEqual(demo["status"], "done", demo)
+                files = {
+                    role: (io.BytesIO((DEMO_ROOT / variant / name).read_bytes()), name)
+                    for role, name in DEMO_NAMES.items()
+                    if (DEMO_ROOT / variant / name).is_file()
+                }
+                _, upload = self.start(client, files)
+                self.assertEqual(upload["status"], "done", upload)
+                self.assertEqual(demo["result"], upload["result"])
+                self.assertEqual(demo["result"]["execution"]["source"], "rules")
+                findings = demo["result"]["findings"]
+                self.assertEqual({finding["code"] for finding in findings}, errors)
+                report = next(doc for doc in demo["documents"] if doc["id"] == "report")
+                fragment = next(
+                    part for part in report["content"] if date in part["text"]
+                )
+                self.assertTrue(fragment["ocr"])
+                if findings:
+                    self.assertIn(fragment["id"], findings[0]["sources"])
+                self.assertEqual(client.get(path).json, demo)
+
+    def test_long_native_footer_does_not_hide_raster_date(self):
+        client = create_app().test_client()
+        pdf = demo_with_long_footer()
+        files = {
+            role: (io.BytesIO((DEMO_ROOT / "05" / name).read_bytes()), name)
+            for role, name in DEMO_NAMES.items()
+            if (DEMO_ROOT / "05" / name).is_file()
+        }
+        files["report"] = (io.BytesIO(pdf), "synthetic-long-footer.pdf")
+        path, state = self.start(client, files)
+        self.assertEqual(state["status"], "done", state)
+        report = next(doc for doc in state["documents"] if doc["id"] == "report")
+        self.assertTrue(
+            any(
+                "11.06.2026" in fragment["text"] and not fragment["ocr"]
+                for fragment in report["content"]
+            )
+        )
+        raster = next(
+            item
+            for item in report["content"]
+            if "09.06.2026" in item["text"] and item["ocr"]
+        )
+        findings = [
+            item for item in state["result"]["findings"] if item["code"] == "photo_date"
+        ]
+        self.assertTrue(
+            any(
+                item["type"] == "conflict" and raster["id"] in item["sources"]
+                for item in findings
+            ),
+            findings,
+        )
+        with client.get(f"{path}/documents/report") as original:
+            self.assertEqual(original.data, pdf)
+
+    def test_unreadable_body_is_not_confirmed_by_native_footer(self):
+        def only_footer(*args, **kwargs):
+            return LONG_FOOTER if args[0] == "tesseract" else command(*args, **kwargs)
+
+        client = create_app().test_client()
+        files = {
+            role: (io.BytesIO((DEMO_ROOT / "05" / name).read_bytes()), name)
+            for role, name in DEMO_NAMES.items()
+            if (DEMO_ROOT / "05" / name).is_file()
+        }
+        files["report"] = (
+            io.BytesIO(demo_with_long_footer()),
+            "synthetic-unreadable.pdf",
+        )
+        with patch("auditor.documents.command", side_effect=only_footer):
+            path, state = self.start(client, files)
+        self.assertEqual(state["status"], "done", state)
+        report = next(doc for doc in state["documents"] if doc["id"] == "report")
+        self.assertEqual(report["unverified_raster_pages"], [1])
+        date_checks = state["result"]["coverage"]["by_code"]["photo_date"]
+        self.assertNotIn("passed", date_checks)
+        self.assertTrue(
+            any(
+                item["type"] == "manual"
+                and item["code"] == "photo_date"
+                and item["sources"]
+                for item in state["result"]["findings"]
+            )
+        )
+        with client.get(f"{path}/scan/report/1") as scan:
+            self.assertTrue(scan.data.startswith(b"\x89PNG"))
 
 
 if __name__ == "__main__":

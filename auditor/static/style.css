@@ -153,7 +153,7 @@ main.shell { padding-block: clamp(42px, 6.4vh, 78px) 64px; }
   background: linear-gradient(currentColor,currentColor) center / 100% 1px no-repeat,
               linear-gradient(currentColor,currentColor) center / 1px 100% no-repeat;
 }
-.file:has(input:valid) .file-action::after {
+.file.has-file .file-action::after {
   background: none;
   width: 5px;
   height: 8px;
@@ -163,6 +163,12 @@ main.shell { padding-block: clamp(42px, 6.4vh, 78px) 64px; }
 }
 .file:has(input:disabled) .file-action { opacity: .58; }
 .form-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 11px 16px; padding: 17px 24px 20px; }
+.upload-options { margin: 0 24px; border-bottom: 1px solid var(--line); }
+.upload-options > summary { cursor: pointer; padding: 13px 0; font-size: .9rem; font-weight: 610; }
+.upload-options > summary .hint { margin-inline-start: .45em; font-weight: 400; }
+.upload-options > .fields { margin-inline: 0; }
+.upload-options > button { margin: 10px 0; }
+.upload-options .settings { display: grid; gap: 9px; padding-bottom: 13px; font-size: .85rem; }
 .primary, .secondary {
   min-height: 42px;
   padding: 8px 14px;
@@ -248,6 +254,8 @@ main.shell { padding-block: clamp(42px, 6.4vh, 78px) 64px; }
 .result-heading p { max-width: 64ch; margin-top: 9px; }
 .work-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(270px, 3fr); gap: clamp(14px, 1.6vw, 22px); align-items: start; }
 .findings { display: grid; gap: 12px; }
+.finding-group { display: grid; gap: 10px; }
+.finding-group-title { margin: 1px 0; font-size: 1rem; font-weight: 630; }
 .finding, .clear-result { padding: 20px 22px; overflow-wrap: anywhere; }
 .finding-head { display: grid; gap: 8px; margin-bottom: 12px; }
 .tags { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -341,6 +349,7 @@ dialog footer { border-top: 1px solid var(--line); padding: 11px 19px; }
   .view-heading p { font-size: .89rem; margin-top: 9px; }
   .panel-heading { padding: 15px 13px 10px; }
   .fields { margin-inline: 13px; }
+  .upload-options { margin-inline: 13px; }
   .file { grid-template-columns: 29px minmax(0, 1fr) 34px auto; gap: 6px; min-height: 56px; padding-inline: 1px; }
   .doc-icon { height: 30px; }
   .file-format { font-size: .64rem; }

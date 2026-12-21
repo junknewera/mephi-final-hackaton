@@ -1,14 +1,39 @@
 **
 !Dockerfile
 !requirements.txt
-!auditor/
-!auditor/**/*.py
-!auditor/static/
-!auditor/static/*.css
-!auditor/static/*.js
-!auditor/static/*.html
-!examples/
-!examples/*/
-!examples/*/*.docx
-!examples/*/*.xlsx
-!examples/*/*.pdf
+!auditor/agent.py
+!auditor/documents.py
+!auditor/page_ocr.py
+!auditor/reference.py
+!auditor/rules.py
+!auditor/rules_budget.py
+!auditor/rules_core.py
+!auditor/rules_fields.py
+!auditor/web.py
+!auditor/static/app.js
+!auditor/static/index.html
+!auditor/static/style.css
+!examples/sample/Заявка.docx
+!examples/sample/Техническое задание.docx
+!examples/sample/Калькуляция.xlsx
+!examples/sample/Итоговый отчёт.pdf
+!examples/corrected/Заявка.docx
+!examples/corrected/Техническое задание.docx
+!examples/corrected/Калькуляция.xlsx
+!examples/corrected/Итоговый отчёт.pdf
+!examples/benchmark/demo/05/application.docx
+!examples/benchmark/demo/05/specification.docx
+!examples/benchmark/demo/05/budget.xlsx
+!examples/benchmark/demo/05/report.pdf
+!examples/benchmark/demo/05/act.pdf
+!examples/benchmark/demo/05/invoice.pdf
+!examples/benchmark/demo/05/upd.pdf
+!examples/benchmark/demo/05/payment.pdf
+!examples/benchmark/demo/06/application.docx
+!examples/benchmark/demo/06/specification.docx
+!examples/benchmark/demo/06/budget.xlsx
+!examples/benchmark/demo/06/report.pdf
+!examples/benchmark/demo/06/act.pdf
+!examples/benchmark/demo/06/invoice.pdf
+!examples/benchmark/demo/06/upd.pdf
+!examples/benchmark/demo/06/payment.pdf

@@ -15,11 +15,19 @@ ROLES = {
     "budget": ("Калькуляция", ".xlsx"),
     "report": ("Итоговый отчёт", ".pdf"),
 }
+REQUIRED_ROLES = tuple(ROLES)
+ROLES.update(
+    {
+        "act": ("Акт", ".pdf"),
+        "invoice": ("Счёт", ".pdf"),
+        "upd": ("УПД", ".pdf"),
+        "payment": ("Платёжное поручение", ".pdf"),
+    }
+)
 MAX_FILE = 12 * 1024 * 1024
 MAX_FRAGMENTS = 220
 MAX_TEXT = 85_000
 MAX_PDF_PAGES = 20
-SPARSE_PDF_TEXT = 32
 
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -64,6 +72,9 @@ class Document:
     fragments: list[Fragment]
     pages: int = 0
     scans: dict[int, bytes] = field(default_factory=dict)
+    ocr_sources: dict[int, str] = field(default_factory=dict)
+    raster_pages: set[int] = field(default_factory=set)
+    unverified_raster_pages: set[int] = field(default_factory=set)
 
     def meta(self):
         return {
@@ -79,6 +90,9 @@ class Document:
         return {
             **self.meta(),
             "content": [fragment.public() for fragment in self.fragments],
+            "ocr_sources": self.ocr_sources,
+            "raster_pages": sorted(self.raster_pages),
+            "unverified_raster_pages": sorted(self.unverified_raster_pages),
         }
 
 
@@ -275,7 +289,19 @@ def pdf_blocks(text):
     return [block for block in blocks if re.search(r"\w", block)]
 
 
-def pdf(data, role, name):
+def ocr_blocks(text, native_text):
+    def comparable(value):
+        return "".join(char for char in value.casefold() if char.isalnum())
+
+    layer = comparable(native_text)
+    return pdf_blocks(
+        "\n".join(
+            "" if comparable(line) in layer else line for line in text.splitlines()
+        )
+    )
+
+
+def pdf(data, role, name, page_ocr=None):
     document = Document(role, name, [])
     with TemporaryDirectory(prefix="auditor-") as workdir:
         path = Path(workdir) / "document.pdf"
@@ -293,26 +319,18 @@ def pdf(data, role, name):
         )
         if len(pages) != document.pages + 1 or pages[-1].strip():
             raise DocumentError("Не удалось определить границы страниц PDF.")
-        sparse_pages = {
-            page
-            for page, layer in enumerate(pages[:-1], 1)
-            if 0 < sum(char.isalnum() for char in layer) <= SPARSE_PDF_TEXT
+        document.raster_pages = {
+            int(match[1])
+            for match in re.finditer(
+                r"^\s*(\d+)\s+\d+\s+image[ \t]",
+                command("pdfimages", "-list", str(path)),
+                re.MULTILINE,
+            )
         }
-        image_pages = set()
-        if sparse_pages:
-            image_pages = {
-                int(match[1])
-                for match in re.finditer(
-                    r"^\s*(\d+)\s+\d+\s+image[ \t]",
-                    command("pdfimages", "-list", str(path)),
-                    re.MULTILINE,
-                )
-            }
-        mixed_pages = sparse_pages & image_pages
         for page, layer in enumerate(pages[:-1], 1):
             native = pdf_blocks(layer)
             blocks = [(block, False) for block in native]
-            if not native or page in mixed_pages:
+            if not native or page in document.raster_pages:
                 prefix = str(Path(workdir) / "scan")
                 command(
                     "pdftoppm",
@@ -330,20 +348,45 @@ def pdf(data, role, name):
                     prefix,
                 )
                 image = Path(prefix + ".png")
-                recognized = command(
-                    "tesseract", str(image), "stdout", "-l", "rus+eng", "--psm", "3"
-                )
                 document.scans[page] = image.read_bytes()
-                native_lines = {
-                    " ".join(line.casefold().split())
-                    for line in layer.splitlines()
-                    if line.strip()
-                }
-                extra = "\n".join(
-                    "" if " ".join(line.casefold().split()) in native_lines else line
-                    for line in recognized.splitlines()
-                )
-                blocks.extend((block, True) for block in pdf_blocks(extra))
+                extra = []
+                source = "tesseract"
+                if page_ocr is not None:
+                    source = "local_http"
+                    extra = ocr_blocks(page_ocr.recognize(document.scans[page]), layer)
+                    if (
+                        len(extra) > MAX_FRAGMENTS
+                        or sum(map(len, extra)) > MAX_TEXT
+                        or any(len(block) > 9000 for block in extra)
+                    ):
+                        extra = []
+                if not extra:
+                    source = (
+                        "tesseract_fallback" if page_ocr is not None else "tesseract"
+                    )
+                    try:
+                        recognized = command(
+                            "tesseract",
+                            str(image),
+                            "stdout",
+                            "-l",
+                            "rus+eng",
+                            "--psm",
+                            "3",
+                        )
+                    except DocumentError:
+                        if page not in document.raster_pages:
+                            raise
+                    else:
+                        extra = ocr_blocks(recognized, layer)
+                document.ocr_sources[page] = source
+                blocks.extend((block, True) for block in extra)
+                if not extra and page in document.raster_pages:
+                    document.unverified_raster_pages.add(page)
+                    if not native:
+                        blocks.append(
+                            ("Текст на растровой странице не распознан.", False)
+                        )
             if not blocks:
                 raise DocumentError(f"На странице {page} не удалось прочитать текст.")
             for index, (block, ocr) in enumerate(blocks, 1):
@@ -359,14 +402,14 @@ def pdf(data, role, name):
     return document
 
 
-def load_document(role, name, data):
+def load_document(role, name, data, *, page_ocr=None):
     if not data or len(data) > MAX_FILE:
         raise DocumentError("Файл пуст или больше 12 МиБ.")
     if not name.lower().endswith(ROLES[role][1]):
         raise DocumentError(f"Ожидается файл {ROLES[role][1]}.")
     try:
-        if role == "report":
-            document = pdf(data, role, name)
+        if ROLES[role][1] == ".pdf":
+            document = pdf(data, role, name, page_ocr)
         else:
             with ZipFile(io.BytesIO(data)) as archive:
                 if (
@@ -401,5 +444,5 @@ def load_document(role, name, data):
     if len(parts) > MAX_FRAGMENTS or sum(len(part.text) for part in parts) > MAX_TEXT:
         raise DocumentError("Слишком много текста или ячеек для одного аудита.")
     if any(len(part.text) > 9000 for part in parts):
-        raise DocumentError("Один из фрагментов слишком длинный для чтения моделью.")
+        raise DocumentError("Один из фрагментов слишком длинный для проверки.")
     return document

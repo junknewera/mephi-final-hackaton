@@ -1,4 +1,5 @@
 import io
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -10,7 +11,15 @@ from uuid import uuid4
 from flask import Flask, abort, jsonify, request, send_file
 
 from .agent import AuditError, Qwen, run_audit
-from .documents import MAX_FILE, ROLES, Document, DocumentError, load_document
+from .documents import (
+    MAX_FILE,
+    REQUIRED_ROLES,
+    ROLES,
+    Document,
+    DocumentError,
+    load_document,
+)
+from .page_ocr import OCRSession, local_address
 from .reference import run_reference
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -20,6 +29,9 @@ EXAMPLE_NAMES = {
     "budget": "Калькуляция.xlsx",
     "report": "Итоговый отчёт.pdf",
 }
+DEMO_IDS = ("05", "06")
+DEMO_ROOT = EXAMPLES / "benchmark" / "demo"
+DEMO_NAMES = {role: role + suffix for role, (_, suffix) in ROLES.items()}
 SESSION_TTL = 3600
 MAX_JOBS = 6
 ARCHIVE_HINT = (
@@ -32,6 +44,8 @@ ARCHIVE_HINT = (
 class Job:
     files: dict[str, tuple[str, bytes]]
     example: str | None = None
+    mode: str = "rules"
+    local_ocr: bool = False
     id: str = field(default_factory=lambda: uuid4().hex)
     status: str = "queued"
     changed: float = field(default_factory=monotonic)
@@ -58,10 +72,18 @@ class Job:
         return value
 
 
-def create_app(model_factory=Qwen.from_env):
+def create_app(model_factory=None):
     app = Flask(__name__)
+    qwen_enabled = model_factory is not None or bool(
+        os.getenv("QWEN_BASE_URL", "").strip()
+    )
+    model_factory = model_factory or Qwen.from_env
+    ocr_url = os.getenv("OCR_LOCAL_URL", "")
+    ocr_address = local_address(ocr_url)
+    if ocr_url and ocr_address is None:
+        app.logger.warning("OCR_LOCAL_URL отклонён. Доступен Tesseract.")
     app.config.update(
-        MAX_CONTENT_LENGTH=4 * MAX_FILE + 256 * 1024,
+        MAX_CONTENT_LENGTH=len(ROLES) * MAX_FILE + 256 * 1024,
         MAX_FORM_PARTS=12,
         MAX_FORM_MEMORY_SIZE=256 * 1024,
         TRUSTED_HOSTS=["127.0.0.1", "localhost"],
@@ -83,26 +105,37 @@ def create_app(model_factory=Qwen.from_env):
         with lock:
             job.status = "running"
         try:
+            page_ocr = (
+                OCRSession(ocr_address) if job.local_ocr and ocr_address else None
+            )
             docs = {}
             for role, (name, data) in job.files.items():
                 with lock:
                     job.phase = f"Чтение документа · {ROLES[role][0]}"
                 try:
-                    docs[role] = load_document(role, name, data)
+                    docs[role] = load_document(role, name, data, page_ocr=page_ocr)
                 except DocumentError as error:
-                    raise DocumentError(f"{ROLES[role][0]} «{name}». {error}") from error
+                    raise DocumentError(
+                        f"{ROLES[role][0]} «{name}». {error}"
+                    ) from error
 
             def progress(step):
                 with lock:
                     job.phase = "Проверка документов с Qwen"
                     job.progress = step
 
-            if job.example is None:
-                result = run_audit(docs, model_factory(), progress, app.logger.warning)
-            else:
+            if job.example in {"sample", "corrected"}:
                 with lock:
                     job.phase = "Проверка локального сценария"
                 result = run_reference(docs, job.example)
+            elif job.mode == "qwen":
+                result = run_audit(docs, model_factory(), progress, app.logger.warning)
+            else:
+                from .rules import run_rules
+
+                with lock:
+                    job.phase = "Сверка по локальным правилам"
+                result = run_rules(docs)
             with lock:
                 job.documents = docs
                 job.result = result
@@ -172,22 +205,71 @@ def create_app(model_factory=Qwen.from_env):
     def index():
         return app.send_static_file("index.html")
 
+    @app.get("/api/options")
+    def options():
+        demo = [
+            variant
+            for variant in DEMO_IDS
+            if all(
+                (DEMO_ROOT / variant / DEMO_NAMES[role]).is_file()
+                for role in REQUIRED_ROLES
+            )
+        ]
+        return jsonify(qwen=qwen_enabled, local_ocr=ocr_address is not None, demo=demo)
+
     @app.post("/api/jobs")
     def start():
         variant = request.form.get("example")
+        mode = request.form.get("mode", "rules")
+        ocr = request.form.get("ocr", "tesseract")
         if variant is not None:
-            if variant not in {"sample", "corrected"} or request.files:
+            if (
+                variant not in {"sample", "corrected", *DEMO_IDS}
+                or request.files
+                or "mode" in request.form
+                or "ocr" in request.form
+            ):
                 abort(400, "Выберите один синтетический комплект.")
-            files = {
-                role: (name, (EXAMPLES / variant / name).read_bytes())
-                for role, name in EXAMPLE_NAMES.items()
-            }
+            if variant in DEMO_IDS:
+                root = DEMO_ROOT / variant
+                files = {
+                    role: (name, (root / name).read_bytes())
+                    for role, name in DEMO_NAMES.items()
+                    if (root / name).is_file()
+                }
+                if not set(REQUIRED_ROLES) <= files.keys():
+                    abort(404, "Этот синтетический комплект отсутствует в поставке.")
+            else:
+                files = {
+                    role: (name, (EXAMPLES / variant / name).read_bytes())
+                    for role, name in EXAMPLE_NAMES.items()
+                }
         else:
+            if mode not in {"rules", "qwen"}:
+                abort(400, "Выберите проверку по правилам или с Qwen.")
+            if mode == "qwen" and not qwen_enabled:
+                abort(400, "Аудит с Qwen выключен. Выберите локальную проверку.")
+            if ocr not in {"tesseract", "local"}:
+                abort(400, "Выберите Tesseract или настроенный локальный OCR.")
+            if ocr == "local" and (ocr_address is None or mode != "rules"):
+                abort(
+                    400,
+                    "Локальный HTTP OCR доступен в режиме правил после настройки сервера.",
+                )
             files = {}
-            if set(request.files) != set(ROLES):
-                abort(400, f"Загрузите ровно четыре файла. {ARCHIVE_HINT}")
+            if not set(REQUIRED_ROLES) <= set(request.files) <= ROLES.keys():
+                abort(400, f"Загрузите четыре обязательных файла. {ARCHIVE_HINT}")
             for role, (label, suffix) in ROLES.items():
                 entries = request.files.getlist(role)
+                if role not in REQUIRED_ROLES and (
+                    not entries or (len(entries) == 1 and entries[0].filename == "")
+                ):
+                    continue
+                if role not in REQUIRED_ROLES and mode != "rules":
+                    abort(
+                        400,
+                        "Первичные документы проверяются в режиме локальных правил.",
+                    )
                 filename = entries[0].filename if len(entries) == 1 else None
                 if not filename or not filename.lower().endswith(suffix):
                     abort(400, f"{label}. Выберите один файл {suffix}. {ARCHIVE_HINT}")
@@ -198,7 +280,7 @@ def create_app(model_factory=Qwen.from_env):
                 if not data:
                     abort(400, f"{label} «{name}» пуст.")
                 files[role] = name, data
-        job = Job(files, example=variant)
+        job = Job(files, example=variant, mode=mode, local_ocr=ocr == "local")
         with lock:
             for job_id, item in list(jobs.items()):
                 if (

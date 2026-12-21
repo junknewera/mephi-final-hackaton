@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Аудит отчётности МЭЦ</title>
+<style>
+  :root {
+    --ink: #102a36;
+    --paper: #f6f5ee;
+    --white: #fffef9;
+    --deep: #112d36;
+    --muted: #45606a;
+    --rule: #baccc9;
+    --teal: #075d4a;
+    --mint: #c9efab;
+    --amber: #ffda92;
+    --rust: #813a25;
+    font-family: Inter, "Liberation Sans", Arial, sans-serif;
+    color: var(--ink);
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #dfe6e2; }
+  .slide {
+    width: 1280px;
+    height: 720px;
+    padding: 55px 72px 52px;
+    position: relative;
+    margin: 24px auto;
+    background: var(--paper);
+  }
+
+  .dark { background: var(--deep); color: var(--white); }
+  p, h1, h2, h3, figure { margin: 0; }
+  .kicker, .label, footer {
+    font-size: 15px;
+    line-height: 1.25;
+    font-weight: 720;
+    letter-spacing: .075em;
+    text-transform: uppercase;
+  }
+  .kicker, .label { color: var(--teal); }
+  .dark .kicker, .dark .label { color: var(--mint); }
+  h1, h2, h3 { font-weight: 740; letter-spacing: -.04em; }
+  h1 { font-size: 90px; line-height: .99; }
+  h2 { font-size: 59px; line-height: 1.02; margin: 16px 0 38px; }
+  h3 { font-size: 32px; line-height: 1.11; }
+  p { font-size: 23px; line-height: 1.32; }
+  .small { font-size: 20px; line-height: 1.35; color: var(--muted); }
+  .dark .small, .dark .muted { color: #c8dcd9; }
+  footer {
+    position: absolute;
+    bottom: 32px;
+    left: 72px;
+    right: 72px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .dark footer { color: #c8dcd9; border-color: #537070; }
+
+  .hero { display: grid; grid-template-columns: 1.25fr 1fr; gap: 52px; align-items: center; margin-top: 60px; }
+  .hero p { color: #c8dcd9; margin-top: 25px; max-width: 555px; font-size: 26px; }
+  .threads { border-top: 1px solid #537070; }
+  .thread { min-height: 64px; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 15px; border-bottom: 1px solid #537070; font-size: 19px; }
+  .thread b { color: var(--mint); font-weight: 620; }
+  .threads figcaption { margin-top: 19px; }
+
+  .input-grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 24px; }
+  .panel { padding: 23px 26px; background: var(--white); border: 1px solid var(--rule); }
+  .file { display: flex; justify-content: space-between; align-items: center; min-height: 63px; border-bottom: 1px solid var(--rule); font-size: 25px; font-weight: 660; gap: 16px; }
+  .file:last-child { border-bottom: 0; }
+  .format { font-size: 15px; letter-spacing: .06em; color: var(--teal); font-weight: 740; }
+  .primary { background: #e6eddd; }
+  .primary h3 { margin: 21px 0 12px; }
+  .under { margin-top: 21px; }
+  .compare { border-collapse: collapse; width: 100%; background: var(--white); }
+  .compare th, .compare td { border-bottom: 1px solid var(--rule); text-align: left; }
+  .compare th { font-size: 15px; color: var(--teal); text-transform: uppercase; letter-spacing: .075em; padding: 15px 20px; }
+  .compare td { font-size: 22px; line-height: 1.22; padding: 18px 20px; }
+  .compare td:first-child { font-weight: 710; width: 214px; }
+  .compare td:nth-child(2) { width: 410px; }
+
+  .calc { display: grid; grid-template-columns: 1.85fr 1fr; gap: 26px; }
+  .calc-main { border-top: 1px solid #537070; padding-top: 19px; }
+  .formula { font-size: 60px; font-weight: 740; letter-spacing: -.05em; font-variant-numeric: tabular-nums; white-space: nowrap; margin: 12px 0 28px; }
+  .cell-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .cell { padding: 13px 10px 0 0; border-top: 1px solid #537070; }
+  .cell b { font-size: 20px; }
+  .delta { background: var(--amber); color: #332413; padding: 25px; display: grid; align-content: center; gap: 9px; }
+  .delta .label, .delta .small { color: #593717; }
+  .delta strong { display: block; font-size: 66px; letter-spacing: -.065em; white-space: nowrap; }
+
+  .calendar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .period { grid-column: 2 / span 3; background: #dbeccf; padding: 10px 16px; }
+  .day { padding: 13px 16px; border-top: 2px solid #79988a; background: var(--white); }
+  .day b { display: block; font-size: 25px; }
+  .day span { display: block; margin-top: 4px; }
+  .day.before { background: #f7e4c1; border-color: #ad6439; }
+  .day.before .small { color: var(--rust); }
+  .demo-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 22px; }
+  .demo-cards .panel { padding: 19px 22px; }
+  .demo-cards h3 { margin: 9px 0 6px; font-size: 29px; }
+
+  .expert { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; }
+  .finding { background: var(--deep); color: var(--white); padding: 24px 28px; }
+  .finding .label { color: var(--mint); }
+  .finding h3 { margin: 15px 0 13px; }
+  .finding p { color: #e3eeeb; font-size: 21px; }
+  .finding .evidence { margin-top: 20px; padding-top: 15px; border-top: 1px solid #537070; color: #c8dcd9; font-size: 18px; }
+  .actions { display: grid; align-content: center; gap: 0; padding: 0 24px; }
+  .actions .label { margin-bottom: 10px; }
+  .actions p { padding: 13px 0; border-top: 1px solid var(--rule); font-size: 22px; }
+
+  .results { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .score { display: block; margin: 10px 0 2px; font-size: 74px; line-height: 1.05; letter-spacing: -.075em; }
+  .result-note { margin-top: 12px; }
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); margin: 19px 0 17px; gap: 10px; }
+  .metrics b { display: block; font-size: 32px; font-variant-numeric: tabular-nums; }
+
+  .closing { display: grid; grid-template-columns: 1fr 1fr; gap: 27px; margin-top: 35px; }
+  .closing .panel { border: 1px solid #537070; background: transparent; padding: 25px; }
+  .closing h3 { margin: 14px 0 11px; }
+  .closing p { font-size: 22px; color: #d6e5e1; }
+  .closing .next { background: var(--mint); color: var(--ink); }
+  .next .label { color: var(--teal); }
+  .next p { color: #234246; }
+
+  @page { size: 1280px 720px; margin: 0; }
+  @media screen {
+    body { min-width: 1280px; }
+  }
+  @media print {
+    body { background: transparent; }
+    .slide {
+      margin: 0;
+      break-after: page;
+      break-inside: avoid;
+      print-color-adjust: exact;
+      -webkit-print-color-adjust: exact;
+    }
+    .slide:last-of-type { break-after: auto; }
+  }
+</style>
+</head>
+<body>
+<section class="slide dark" aria-labelledby="slide-1">
+  <div class="kicker">Хакатон МИФИ · Кейс Московского экспортного центра</div>
+  <div class="hero">
+    <div>
+      <h1 id="slide-1">Аудит<br>отчётности<br>МЭЦ</h1>
+      <p>Одна работа в нескольких файлах. Как проверить сумму, срок и&nbsp;подтверждение?</p>
+    </div>
+    <figure class="threads" aria-label="Что искать в документах по одной работе">
+      <div class="thread"><span>Заявка и ТЗ</span><b>Что обещали</b></div>
+      <div class="thread"><span>Калькуляция</span><b>Сколько заявили</b></div>
+      <div class="thread"><span>Итоговый отчёт</span><b>Что сделали</b></div>
+      <div class="thread"><span>Первичка</span><b>Чем подтвердили</b></div>
+      <figcaption class="small">Эксперт получает замечание и&nbsp;адрес в&nbsp;документе.</figcaption>
+    </figure>
+  </div>
+  <footer><span>Аудит отчётности МЭЦ</span><span>1 / 8</span></footer>
+</section>
+<section class="slide" aria-labelledby="slide-2">
+  <div class="kicker">Входные документы</div>
+  <h2 id="slide-2">Что загружает эксперт</h2>
+  <div class="input-grid">
+    <div class="panel">
+      <div class="label">Основной комплект</div>
+      <div class="file"><span>Заявка</span><span class="format">DOCX</span></div>
+      <div class="file"><span>Техническое задание</span><span class="format">DOCX</span></div>
+      <div class="file"><span>Калькуляция</span><span class="format">XLSX</span></div>
+      <div class="file"><span>Итоговый отчёт</span><span class="format">PDF</span></div>
+    </div>
+    <div class="panel primary">
+      <div class="label">Дополнительные документы</div>
+      <h3>Первичка в PDF</h3>
+      <p>Акт, счёт, УПД, платёжное поручение.</p>
+    </div>
+  </div>
+  <p class="small under">Сверки выполняются локально на CPU. Текст со сканов распознаёт Tesseract.</p>
+  <footer><span>Аудит отчётности МЭЦ</span><span>2 / 8</span></footer>
+</section>
+<section class="slide" aria-labelledby="slide-3">
+  <div class="kicker">Источники сверки</div>
+  <h2 id="slide-3">Где искать расхождение</h2>
+  <table class="compare">
+    <thead><tr><th scope="col">Что сверяем</th><th scope="col">Откуда берём данные</th><th scope="col">Что видит эксперт</th></tr></thead>
+    <tbody>
+      <tr><td>Дата фото</td><td>Период работ в ТЗ ↔ дата фото в отчёте</td><td>Пункт ТЗ, фрагмент OCR и скан</td></tr>
+      <tr><td>Строки и итог</td><td>Объём × ставка, сумма строк ↔ заявленные суммы</td><td>Ячейки калькуляции и разницу</td></tr>
+      <tr><td>Суммы и номера</td><td>Реквизиты договора ↔ отчёт и первичка</td><td>Фрагменты с суммой или номером</td></tr>
+      <tr><td>Наличие первички</td><td>Явное требование ТЗ ↔ приложенные PDF</td><td>Требование и вид недостающего документа</td></tr>
+    </tbody>
+  </table>
+  <p class="small under">Замечание можно проверить по исходному абзацу, ячейке или странице.</p>
+  <footer><span>Аудит отчётности МЭЦ</span><span>3 / 8</span></footer>
+</section>
+<section class="slide" aria-labelledby="slide-4">
+  <div class="kicker">Живой показ · локальная проверка на CPU</div>
+  <h2 id="slide-4">Дата фото против срока в ТЗ</h2>
+  <figure class="calendar" aria-label="Период работ 10–12 июня 2026 года. Фото №05 от 9 июня вне периода, фото №06 от 11 июня внутри.">
+    <div class="period label">Период работ по ТЗ · июнь 2026</div>
+    <div class="day before"><b>09 июня</b><span class="small">Фото №05</span></div>
+    <div class="day"><b>10 июня</b><span class="small">Начало периода</span></div>
+    <div class="day"><b>11 июня</b><span class="small">Фото №06</span></div>
+    <div class="day"><b>12 июня</b><span class="small">Конец периода</span></div>
+  </figure>
+  <div class="demo-cards">
+    <div class="panel">
+      <div class="label">№05 · растровая страница отчёта</div>
+      <h3>09.06.2026 · вне периода</h3>
+      <p class="small">Tesseract прочитал дату. Есть замечание со ссылками на ТЗ и страницу отчёта.</p>
+    </div>
+    <div class="panel">
+      <div class="label">№06 · текстовый колонтитул и скан</div>
+      <h3>11.06.2026 · в периоде</h3>
+      <p class="small">Tesseract дополнил текст страницы. Расхождений по дате нет.</p>
+    </div>
+  </div>
+  <p class="small under">Оба примера проходят те же проверки, что и загруженные файлы.</p>
+  <footer><span>Аудит отчётности МЭЦ</span><span>4 / 8</span></footer>
+</section>
+<section class="slide dark" aria-labelledby="slide-5">
+  <div class="kicker">Отдельное демо · встроенный сценарий reference</div>
+  <h2 id="slide-5">Мониторинг ошибок.<br>Почему итог выше на 6 000&nbsp;₽?</h2>
+  <div class="calc">
+    <div class="calc-main">
+      <div class="label">Пересчёт по калькуляции</div>
+      <div class="formula">12 × 2 000 = 24 000&nbsp;₽</div>
+      <div class="cell-row">
+        <div class="cell"><b>B2</b><p class="small">12 часов</p></div>
+        <div class="cell"><b>C2</b><p class="small">2 000&nbsp;₽ за час</p></div>
+        <div class="cell"><b>D2</b><p class="small">30 000&nbsp;₽ заявлено</p></div>
+      </div>
+    </div>
+    <div class="delta">
+      <div class="label">Заявлено минус расчёт</div>
+      <strong>+6 000&nbsp;₽</strong>
+      <p class="small">30 000 − 24 000</p>
+    </div>
+  </div>
+  <p class="small under">Второе замечание — выгрузка журнала, которую требует ТЗ (абзац&nbsp;3).<br>В исправленном варианте указаны 24 000&nbsp;₽ и приложена выгрузка.</p>
+  <footer><span>Аудит отчётности МЭЦ</span><span>5 / 8</span></footer>
+</section>
+<section class="slide" aria-labelledby="slide-6">
+  <div class="kicker">Решение эксперта</div>
+  <h2 id="slide-6">От замечания к действию</h2>
+  <div class="expert">
+    <article class="finding">
+      <div class="label">№13 · ручная сверка</div>
+      <h3>Платёж обозначен как частичный</h3>
+      <p>В платёжном поручении указано, что остаток оплачивается отдельно.</p>
+      <div class="evidence">Источник — фрагмент платёжного поручения.</div>
+    </article>
+    <div class="panel actions">
+      <div class="label">Действия эксперта</div>
+      <p>Открыть платёжное поручение.</p>
+      <p>Сверить основание и условия оплаты.</p>
+      <p>При необходимости запросить подтверждение остатка.</p>
+    </div>
+  </div>
+  <p class="small under">Эксперт решает, достаточно ли подтверждений для приёмки.</p>
+  <footer><span>Аудит отчётности МЭЦ</span><span>6 / 8</span></footer>
+</section>
+<section class="slide" aria-labelledby="slide-7">
+  <div class="kicker">Результаты</div>
+  <h2 id="slide-7">15 из 15 заложенных ошибок</h2>
+  <div class="results">
+    <div class="panel">
+      <div class="label">Синтетический регрессионный набор</div>
+      <strong class="score">14</strong>
+      <p>комплектов · 95 документов</p>
+      <p class="small result-note">Два независимых прогона на одном наборе дали одинаковый результат.</p>
+    </div>
+    <div class="panel primary">
+      <div class="label">Единица оценки · пара «комплект, код»</div>
+      <div class="metrics">
+        <div><b>1.000</b><span class="small">Precision</span></div>
+        <div><b>1.000</b><span class="small">Recall</span></div>
+        <div><b>1.000</b><span class="small">F1</span></div>
+      </div>
+      <p>0 лишних (FP) · 0 пропусков (FN)</p>
+      <p class="small result-note">Отдельно — 1 ручная сверка в №13.</p>
+    </div>
+  </div>
+  <p class="small under">Перенос результата на реальные договоры ещё предстоит проверить.</p>
+  <footer><span>Аудит отчётности МЭЦ</span><span>7 / 8</span></footer>
+</section>
+<section class="slide dark" aria-labelledby="slide-8">
+  <div class="kicker">Границы и следующий шаг</div>
+  <h2 id="slide-8">Сверку запускает программа.<br>Решение принимает эксперт.</h2>
+  <div class="closing">
+    <div class="panel">
+      <div class="label">Границы</div>
+      <h3>Комплекты из общих шаблонов</h3>
+      <p>Метрики относятся к синтетике. Эвристики проекта требуют согласования с МЭЦ.</p>
+    </div>
+    <div class="panel next">
+      <div class="label">Следующий шаг</div>
+      <h3>Проверить перенос на другие формы</h3>
+      <p>Согласовать правила с экспертом и проверить их на разнообразных комплектах.</p>
+    </div>
+  </div>
+  <footer><span>Аудит отчётности МЭЦ</span><span>8 / 8</span></footer>
+</section>
+</body>
+</html>

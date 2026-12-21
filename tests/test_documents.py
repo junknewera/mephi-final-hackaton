@@ -1,9 +1,23 @@
 import unittest
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
 
 from auditor.documents import command, load_document
-from auditor.web import EXAMPLE_NAMES, EXAMPLES
+from auditor.page_ocr import OCRSession, local_address
+from auditor.web import DEMO_ROOT, EXAMPLE_NAMES, EXAMPLES
+
+LONG_FOOTER = (
+    "Текстовый колонтитул с реквизитами синтетического отчёта.\nДата фото: 11.06.2026"
+)
+
+
+def stream(data, attrs=b""):
+    return (
+        b"<< /Length %d " % len(data) + attrs + b" >>\nstream\n" + data + b"\nendstream"
+    )
 
 
 def mixed_pdf(variant="sample", page_two=b"Native text on page two."):
@@ -12,15 +26,6 @@ def mixed_pdf(variant="sample", page_two=b"Native text on page two."):
         report = EXAMPLES / variant / EXAMPLE_NAMES["report"]
         command("pdfimages", "-j", str(report), prefix)
         jpeg = Path(prefix + "-000.jpg").read_bytes()
-
-    def stream(data, attrs=b""):
-        return (
-            b"<< /Length %d " % len(data)
-            + attrs
-            + b" >>\nstream\n"
-            + data
-            + b"\nendstream"
-        )
 
     pages = b"/Type /Page /Parent 2 0 R /MediaBox [0 0 744 576]"
     objects = [
@@ -40,6 +45,56 @@ def mixed_pdf(variant="sample", page_two=b"Native text on page two."):
         b"<< " + pages + b" /Resources << /Font << /F1 6 0 R >> >> /Contents 8 0 R >>",
         stream(b"BT /F1 16 Tf 30 100 Td (" + page_two + b") Tj ET"),
     ]
+    return pdf_bytes(objects)
+
+
+def demo_with_long_footer():
+    with TemporaryDirectory() as workdir:
+        prefix = str(Path(workdir) / "image")
+        command(
+            "pdftoppm",
+            "-jpeg",
+            "-singlefile",
+            "-scale-to-x",
+            "1190",
+            "-scale-to-y",
+            "1684",
+            str(DEMO_ROOT / "05" / "report.pdf"),
+            prefix,
+        )
+        jpeg = Path(prefix + ".jpg").read_bytes()
+
+    def marked_text(visible, actual):
+        utf16 = (b"\xfe\xff" + actual.encode("utf-16-be")).hex().encode()
+        return b"/Span << /ActualText <%s> >> BDC (%s) Tj EMC\n" % (utf16, visible)
+
+    header, date = LONG_FOOTER.splitlines()
+    return pdf_bytes(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            (
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                b"/Resources << /Font << /F1 6 0 R >> /XObject << /Scan 5 0 R >> >> /Contents 4 0 R >>"
+            ),
+            stream(
+                b"q 595 0 0 842 0 0 cm /Scan Do Q\nBT /F1 11 Tf 50 54 Td "
+                + marked_text(b"Long native footer with synthetic metadata", header)
+                + b"0 -15 Td "
+                + marked_text(b"Photo date: 11.06.2026", date)
+                + b"ET"
+            ),
+            stream(
+                jpeg,
+                b"/Type /XObject /Subtype /Image /Width 1190 /Height 1684 "
+                b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            ),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+    )
+
+
+def pdf_bytes(objects):
     data = bytearray(b"%PDF-1.4\n")
     offsets = []
     for index, content in enumerate(objects, 1):
@@ -80,3 +135,87 @@ class DocumentTests(unittest.TestCase):
             (native.page, native.text, native.ocr),
             (2, "Native text on page two.", False),
         )
+        self.assertEqual(report.ocr_sources, {1: "tesseract"})
+
+    @contextmanager
+    def local_ocr(self, status, response):
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append(
+                    (
+                        self.path,
+                        self.headers["Content-Type"],
+                        self.rfile.read(int(self.headers["Content-Length"])),
+                    )
+                )
+                self.send_response(status)
+                self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                if status == 302:
+                    self.send_header("Location", "/unexpected")
+                self.send_header("Content-Length", str(len(response)))
+                self.end_headers()
+                self.wfile.write(response)
+
+            def do_GET(self):
+                requests.append((self.path, None, b""))
+                self.send_error(404)
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                yield OCRSession(server.server_address), requests
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_local_ocr_preserves_footer_scan_and_page(self):
+        markdown = "# Page 1\n\n**Дата фото:** 09.06.2026\n".encode()
+        with self.local_ocr(200, markdown) as (engine, requests):
+            report = load_document("report", "mixed.pdf", mixed_pdf(), page_ocr=engine)
+        path, content_type, body = requests[0]
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(path, "/ocr")
+        self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+        self.assertIn(b'name="file"; filename="page.png"', body)
+        self.assertIn(report.scans[1], body)
+        self.assertEqual(report.ocr_sources, {1: "local_http"})
+        self.assertEqual(
+            [part.text for part in report.fragments],
+            [
+                "Page 1",
+                "Дата фото: 09.06.2026",
+                "Native text on page two.",
+            ],
+        )
+        self.assertEqual(report.fragments[1].id, "report:1:2")
+
+    def test_redirect_is_never_followed_and_falls_back_to_real_tesseract(self):
+        with self.local_ocr(302, b"") as (engine, requests):
+            report = load_document("report", "mixed.pdf", mixed_pdf(), page_ocr=engine)
+            self.assertEqual(engine.recognize(report.scans[1]), "")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(report.ocr_sources, {1: "tesseract_fallback"})
+        self.assertTrue(
+            any("панель наблюдения" in part.text for part in report.fragments)
+        )
+
+    def test_only_literal_loopback_http_ocr_endpoint_is_allowed(self):
+        self.assertEqual(
+            local_address("http://127.0.0.1:8000/ocr"), ("127.0.0.1", 8000)
+        )
+        self.assertEqual(local_address("http://[::1]:8000/ocr"), ("::1", 8000))
+        for url in (
+            "http://localhost:8000/ocr",
+            "http://192.168.1.1:8000/ocr",
+            "http://127.0.0.1:65536/ocr",
+            "http://127.0.0.1:8000/ocr?q=1",
+            "http://127.0.0.1:8000/other",
+            "http://127.0.0.1:8000@other/ocr",
+        ):
+            self.assertIsNone(local_address(url))

@@ -1,0 +1,16 @@
+{
+  "01": {"description": "Чистый комплект: акт, счёт и полная оплата", "errors": [], "manual": []},
+  "02": {"description": "Чистый комплект: все четыре PDF, фото в последний день", "errors": [], "manual": []},
+  "03": {"description": "В первой строке XLSX количество 5 вместо 4, сумма строки прежняя", "errors": ["budget_product"], "manual": []},
+  "04": {"description": "Первая строка XLSX увеличена на 4500 руб., заявленный итог прежний", "errors": ["budget_total"], "manual": []},
+  "05": {"description": "Сценарий № 5: растровый отчёт, фото 9 июня до начала работ", "errors": ["photo_date"], "manual": []},
+  "06": {"description": "Сценарий № 5 после исправления: фото 11 июня, растровое тело и текстовый колонтитул", "errors": [], "manual": []},
+  "07": {"description": "Калькуляция внутренне верна, но её итог на 6000 руб. больше суммы договора", "errors": ["contract_total"], "manual": []},
+  "08": {"description": "В отчёте завышен итог и указан другой номер договора", "errors": ["report_total", "contract_ref"], "manual": []},
+  "09": {"description": "В акте сумма на 3000 руб. ниже суммы договора", "errors": ["act_total"], "manual": []},
+  "10": {"description": "Счёт и платёж различаются с договором по сумме, в основании платежа другой номер счёта", "errors": ["invoice_total", "payment_total", "payment_ref"], "manual": []},
+  "11": {"description": "В УПД сумма на 2200 руб. выше суммы договора", "errors": ["upd_total"], "manual": []},
+  "12": {"description": "ТЗ требует акт, счёт, УПД и платёжное поручение, ни один из этих PDF не приложен", "errors": ["missing_act", "missing_invoice", "missing_upd", "missing_payment"], "manual": []},
+  "13": {"description": "Платёж прямо обозначен как частичный, остаток оплачивается отдельно", "errors": [], "manual": ["payment_total"]},
+  "14": {"description": "Чистый комплект: фото в первый день, первичка не требуется", "errors": [], "manual": []}
+}
