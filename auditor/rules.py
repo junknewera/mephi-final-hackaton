@@ -4,11 +4,16 @@ from collections import Counter
 from decimal import localcontext
 
 from auditor.documents import Document
+from auditor.rules_attributes import check_attributes
 from auditor.rules_budget import read_budget
 from auditor.rules_core import Field, refs_for, round_money, show_money
+from auditor.rules_costs import check_costs
 from auditor.rules_fields import (
+    CONTRACT_REQUIRED,
     FULL,
     PARTIAL,
+    PHOTO_EVIDENCE,
+    PHOTO_REQUIRED,
     PRIMARY_NAMES,
     amount,
     contract_reference,
@@ -20,6 +25,8 @@ from auditor.rules_fields import (
     primary_reference,
     requirements,
 )
+from auditor.rules_narrative import check_narrative
+from auditor.rules_tasks import check_tasks
 
 
 class Result:
@@ -110,7 +117,7 @@ class Result:
         self.compare(code, "conflict", message, refs)
         self.finding(code, "conflict", message, refs, recommendation)
 
-    def calculate(self, code, label, operation, operands, claimed):
+    def calculate(self, code, label, operation, operands, claimed, *, related=()):
         fields = [*operands, claimed]
         if not all(fields):
             self.manual(code, label, *fields)
@@ -136,11 +143,26 @@ class Result:
         refs = refs_for(*fields)
         self.state(code, "failed" if delta else "passed", refs)
         if delta:
+            for finding in self.findings:
+                if finding["code"] not in related or "calculation" not in finding:
+                    continue
+                other = finding["calculation"]
+                if {other["claimed"], other["computed"]} == {
+                    record["claimed"],
+                    record["computed"],
+                }:
+                    finding["sources"] = list(
+                        dict.fromkeys([*finding["sources"], *refs])
+                    )
+                    finding["explanation"] += (
+                        f" Это же расхождение подтверждает проверка «{label}»."
+                    )
+                    return
             self.finding(
                 code,
                 "amount",
                 f"{label}. Указано {show_money(claimed.value)}, "
-                f"ожидается {show_money(computed)}. Разница {show_money(delta)}.",
+                f"ожидается {show_money(computed)} Разница {show_money(delta)}",
                 refs,
                 "Сверить значения по указанным источникам и уточнить сумму.",
                 record,
@@ -162,7 +184,7 @@ class Result:
                     item["verdict"] == "covered" for item in self.comparisons
                 ),
                 "manual": counts["manual"],
-                "confirmed": counts["failed"],
+                "confirmed": sum(item["type"] != "manual" for item in self.findings),
                 "not_applicable": counts["not_applicable"],
                 "unreviewed": sorted(self.expected - reviewed),
                 "by_code": {code: dict(checks) for code, checks in self.checks.items()},
@@ -175,7 +197,7 @@ class Result:
         }
 
 
-def check_budget(result, document, contract_amount):
+def check_budget(result, document):
     budget = read_budget(document)
     if not budget.entries:
         result.manual(
@@ -193,7 +215,9 @@ def check_budget(result, document, contract_amount):
             entry.amount,
         )
     amounts = [entry.amount for entry in budget.entries]
-    if not amounts or budget.issues:
+    if budget.total.absent:
+        result.state("budget_total", "not_applicable")
+    elif not amounts or budget.issues:
         result.manual(
             "budget_total",
             "Сумма строк XLSX",
@@ -205,20 +229,76 @@ def check_budget(result, document, contract_amount):
         result.calculate(
             "budget_total", "Сумма строк XLSX", "sum", amounts, budget.total
         )
-    result.calculate(
-        "contract_total",
-        "Итог XLSX и сумма договора в заявке",
-        "equal",
-        [contract_amount],
-        budget.total,
-    )
+    return budget
+
+
+def check_totals(result, contract, budget, report):
+    if not contract and not contract.absent:
+        result.manual("contract_total", "Сумма договора в заявке", contract)
+    elif contract.absent or budget.absent:
+        result.state("contract_total", "not_applicable")
+    else:
+        result.calculate(
+            "contract_total",
+            "Итог XLSX и сумма договора в заявке",
+            "equal",
+            [contract],
+            budget,
+            related=("budget_total",),
+        )
+
+    if report.absent:
+        result.state("report_total", "not_applicable")
+        return
+    if contract:
+        result.calculate(
+            "report_total",
+            "Итог отчёта и сумма договора в заявке",
+            "equal",
+            [contract],
+            report,
+            related=("contract_total",),
+        )
+
+    if budget and report:
+        result.calculate(
+            "budget_report_total" if contract else "report_total",
+            "Итог отчёта и итог сметы XLSX",
+            "equal",
+            [budget],
+            report,
+            related=("budget_total", "contract_total", "report_total"),
+        )
+    elif not contract:
+        if not report:
+            result.manual("report_total", "Итог отчёта", report)
+        else:
+            result.state("report_total", "not_applicable")
 
 
 def check_contract_reference(result, expected, document, label):
     code = "contract_ref"
     found = contract_reference(document)
     refs = refs_for(expected, found)
-    if not expected or not found:
+    optional = document is not None and document.role == "report"
+    requirement = (
+        matching_lines(result.documents.get("specification"), CONTRACT_REQUIRED)
+        if optional
+        else Field()
+    )
+    if found.absent and requirement.refs:
+        result.manual(
+            code, f"Номер договора в документе «{label}»", requirement, expected, found
+        )
+    elif (found.absent and expected.absent) or (
+        optional
+        and (found.absent or expected.absent)
+        and (found or found.absent)
+        and (expected or expected.absent)
+        and not document.unverified_raster_pages
+    ):
+        result.state(code, "not_applicable")
+    elif not expected or not found:
         result.manual(code, f"Номер договора в документе «{label}»", expected, found)
     elif expected.value != found.value:
         result.conflict(
@@ -240,10 +320,23 @@ def check_contract_reference(result, expected, document, label):
 def check_photos(result, specification, report):
     window = period(specification)
     photos, pending = photo_dates(report)
+    requirement = matching_lines(specification, PHOTO_REQUIRED)
+    evidence = matching_lines(report, PHOTO_EVIDENCE)
+    if (
+        photos.absent
+        and not requirement.refs
+        and not evidence.refs
+        and not (report and report.unverified_raster_pages)
+        and (window.absent or not pending)
+    ):
+        result.state("photo_date", "not_applicable")
+        return
     for page, source in pending.items():
         result.manual("photo_date", f"Дата фото на странице {page} отчёта", source)
-    if not window or photos.issue:
-        result.manual("photo_date", "Даты фото в отчёте", window, photos)
+    if (not window and not pending) or photos.issue or (not window and photos.value):
+        result.manual(
+            "photo_date", "Даты фото в отчёте", window, photos, requirement, evidence
+        )
     if not window:
         return
     start, end = window.value
@@ -374,7 +467,7 @@ def check_primary(result, documents, specification, contract_amount, contract_nu
                     required.refs,
                     f"Загрузить документ «{name}».",
                 )
-            elif checklist.complete:
+            elif checklist.complete or not checklist.mentioned:
                 result.state(code, "not_applicable")
             else:
                 result.manual(
@@ -397,14 +490,8 @@ def run_rules(documents: dict[str, Document]) -> dict:
     contract_number = contract_reference(application)
     with localcontext() as context:
         context.prec = 100
-        check_budget(result, documents.get("budget"), contract_amount)
-        result.calculate(
-            "report_total",
-            "Итог отчёта и сумма договора в заявке",
-            "equal",
-            [contract_amount],
-            amount(report),
-        )
+        budget = check_budget(result, documents.get("budget"))
+        check_totals(result, contract_amount, budget.total, amount(report))
         check_photos(result, specification, report)
         check_contract_reference(result, contract_number, report, "Отчёт")
         check_primary(
@@ -413,4 +500,8 @@ def run_rules(documents: dict[str, Document]) -> dict:
         check_payment_reference(
             result, documents.get("payment"), documents.get("invoice")
         )
+    check_tasks(result, documents)
+    check_costs(result, budget, documents)
+    check_narrative(result, budget, documents)
+    check_attributes(result, documents)
     return result.finish()

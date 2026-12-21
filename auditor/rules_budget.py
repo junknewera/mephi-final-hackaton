@@ -1,30 +1,43 @@
 """Расчёт одной явно размеченной калькуляции с адресами ячеек XLSX."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from auditor.documents import Fragment, parse_number
 from auditor.rules_core import Field, money, normalize, numeric_money, round_money
 from auditor.rules_fields import RUBLE_CURRENCIES, fallback
 
 HEADERS = {
-    "name": r"наименование(?: (?:работ|услуг|товара|позиции|расходов))?|статья (?:затрат|расходов)",
-    "quantity": r"количество|кол[-. ]?во|объем",
-    "price": r"цена(?: за единицу)?|стоимость единицы|тариф|ставка",
-    "amount": r"сумма(?: по позиции)?|стоимость(?: работ| позиции)?",
+    "name": r"наименование(?: (?:работ[аы]?|услуг|товара|позиции|расходов))?"
+    r"|статья (?:затрат|расходов)|работ[аы]|вид работ|услуга|задача",
+    "quantity": r"(?:количество|кол\.|кол[-. ]?во)(?: часов)?|объем(?: работ)?|часы|трудозатраты|трудоемкость|время|затраты времени",
+    "price": r"(?:цена|стоимость) (?:единицы|часа)|цена|расценка|(?:(?:по)?часов(?:ой|ая) )?(?:тариф|ставка)",
+    "amount": r"(?:(?:заявленная|итоговая|общая|полная) )?(?:сумма|стоимость)(?: (?:по )?(?:позиции|работ[аы]?|работе|строке|услуг))?|итого|всего|итог|к оплате",
 }
-UNITS = r"(?:руб\.?|₽|шт\.?|ед\.?|ч\.?|час(?:ов)?|тыс\.? руб\.?)"
+RUBLES_UNIT = r"(?:(?:тыс\.? )?руб(?:\.|лей|ля|ль)?|₽|р\.|rub)"
+HOURS_UNIT = r"(?:чел(?:овеко)?[. -]*|нормо[ -]*)?ч(?:ас(?:а|ов|ы)?)?\.?|h"
+PIECE_UNIT = r"шт(?:ук[аиу]?)?\.?|ед(?:иниц[аыу]?)?\.?"
+UNIT = rf"(?:{HOURS_UNIT}|{PIECE_UNIT})"
+# Размерность может быть единственным содержимым заголовка.
+SUFFIX = re.compile(
+    rf"(?:^|[, (]+)(?:(?P<money>{RUBLES_UNIT}) *)?"
+    rf"(?P<per>/|за |в )? *(?:1 )?(?P<unit>{UNIT})\)?$"
+)
+CURRENCY = re.compile(rf"(?:^|[, (]+){RUBLES_UNIT}\)?$")
 BUDGET_UNIT_LABEL = re.compile(
     r"(?:валюта(?: сметы| калькуляции| расчета| договора)?"
     r"|единиц[аы] измерения(?: денежных сумм| сумм| стоимости| цен)?)"
     r"(?: *[:=] *(.*))?"
 )
 BUDGET_UNIT_NOTE = re.compile(r"(?:все )?суммы (?:указаны|приведены|выражены) в (.+)")
-SCALED_RUBLES = re.compile(r"(?:тыс\.?|млн\.?|млрд\.?) *руб(?:\.|лей)?")
+SCALED_RUBLES = re.compile(r"(?:тыс\.?|млн\.?|млрд\.?) *(?:руб(?:\.|лей)?|₽|р\.|rub)")
 TOTAL = re.compile(
     r"(?:всего|итого|итоговая сумма)(?: по смете| по калькуляции| с ндс| без ндс)?"
+    r"(?:,? +(?:руб\.?|₽))?"
 )
-ADJUSTMENT = re.compile(r"(?:ндс|скидка|наценка|надбавка)\b")
+ADJUSTMENT = re.compile(
+    r"(?:ндс|скидка|наценка|надбавка|налог|доплата|аванс|предоплата|остаток|удержание)\b"
+)
 SERVICE = re.compile(
     r"(?:(?:примечание|справочно|составил|проверил|утвердил|подпись)(?: *:|$)"
     r"|(?:страница|лист|раздел) [0-9]+\b|страница$|(?:в том числе|в т\.?\s*ч\.?) ндс\b)"
@@ -49,16 +62,105 @@ def row_cells(row):
     }
 
 
+def column_role(label):
+    currency = CURRENCY.search(label)
+    if currency:
+        label = label[: currency.start()].strip()
+    suffix = SUFFIX.search(label)
+    base = label[: suffix.start()].strip() if suffix else label
+    role = next(
+        (key for key, pattern in HEADERS.items() if re.fullmatch(pattern, base)), None
+    )
+    dimension = None
+    if suffix:
+        dimension = "hours" if re.fullmatch(HOURS_UNIT, suffix["unit"]) else "pieces"
+        per_unit = suffix["per"] or base in {
+            "цена",
+            "стоимость",
+            "расценка",
+            "ставка",
+            "тариф",
+        }
+        implied = "price" if per_unit else "quantity"
+        if ADJUSTMENT.match(base) or (suffix["money"] or currency) and not per_unit:
+            return "invalid", None
+        if role and role != implied and not (base == "стоимость" and per_unit):
+            return "invalid", None
+        role = implied
+    elif currency:
+        if role in {"quantity", "name"} or ADJUSTMENT.match(base):
+            return "invalid", None
+        role = role or "money"
+    if role in {"price", "quantity"} and re.search(
+        r"\b(?:часа|часов|часы|(?:по)?часовая|(?:по)?часовой|трудозатраты|трудоемкость)\b",
+        base,
+    ):
+        if dimension == "pieces":
+            return "invalid", None
+        dimension = "hours"
+    return role, dimension
+
+
 def header(row):
     columns = {}
+    dimensions = set()
     for column, cell in row_cells(row).items():
         if cell.formula or cell.number is not None:
             continue
-        label = normalize(cell.text)
-        for key, pattern in HEADERS.items():
-            if re.fullmatch(rf"(?:{pattern})(?:[, ]+{UNITS}| *\({UNITS}\))?", label):
-                columns.setdefault(key, []).append(column)
+        role, dimension = column_role(normalize(cell.text))
+        if role == "invalid":
+            return {}
+        if role:
+            columns.setdefault(role, []).append(column)
+        if dimension:
+            dimensions.add(dimension)
+    if len(dimensions) > 1:
+        return {}
+    if "money" in columns:
+        # Сумма в рублях без уточнения роли допустима только при явной цене.
+        if "price" not in columns:
+            return {}
+        columns.setdefault("amount", []).extend(columns.pop("money"))
     return columns
+
+
+def infer_names(title, rows, columns):
+    numeric = {col for cols in columns.values() for col in cols}
+    possible = set()
+    rejected = {
+        col
+        for col, cell in row_cells(title).items()
+        if re.fullmatch(
+            r"(?:№|номер|код|категория|примечание|комментарий|ед\.? изм\.?)",
+            normalize(cell.text),
+        )
+    }
+    for row in rows:
+        if sheet(row) != sheet(title):
+            continue
+        cells = row_cells(row)
+        if (
+            sum(
+                cell.number is not None
+                or bool(cell.formula)
+                or bool(re.match(r"^[+\-]?\d", normalize(cell.text)))
+                for col, cell in cells.items()
+                if col in numeric
+            )
+            < 2
+        ):
+            continue
+        for col in cells.keys() - numeric:
+            cell = cells[col]
+            if (
+                cell.number is not None
+                or cell.formula
+                or not re.search(r"[а-яёa-z]", normalize(cell.text))
+            ):
+                rejected.add(col)
+            else:
+                possible.add(col)
+    return sorted(possible - rejected)
 
 
 def sheet(row):
@@ -143,6 +245,7 @@ class Entry:
     price: Field
     amount: Field
     amount_cell: Fragment | None
+    row: Fragment
 
 
 @dataclass
@@ -150,6 +253,8 @@ class Budget:
     entries: list[Entry]
     total: Field
     issues: list[Field]
+    title: Fragment | None = None
+    columns: dict[str, str] = field(default_factory=dict)
 
 
 def check_entry(row, cells, label, columns):
@@ -169,13 +274,18 @@ def check_entry(row, cells, label, columns):
         )
         if computed is not None:
             amount = Field(computed, amount.refs)
-    return Entry(label or row.location, qty, price, amount, amount_cell)
+    return Entry(label or row.location, qty, price, amount, amount_cell, row)
 
 
 def read_budget(document):
     rows = document.fragments if document else []
-    # Строки со всеми заголовками задают единственную таблицу в книге.
-    candidates = [(row, columns) for row in rows if len(columns := header(row)) == 4]
+    candidates = []
+    for index, row in enumerate(rows):
+        columns = header(row)
+        if {"quantity", "price", "amount"} <= columns.keys():
+            if "name" not in columns:
+                columns["name"] = infer_names(row, rows[index + 1 :], columns)
+            candidates.append((row, columns))
     if len(candidates) != 1 or any(
         len(cols) != 1 for cols in candidates[0][1].values()
     ):
@@ -260,7 +370,9 @@ def read_budget(document):
         elif active or label:
             entries.append(check_entry(row, cells, label, columns))
 
-    if len(totals) != 1:
+    if not totals and entries and not issues:
+        total = Field(absent=True)
+    elif len(totals) != 1:
         total = Field(
             refs=tuple(row.id for row, _ in totals) or (title.id,),
             issue="в калькуляции не найден единственный общий итог",
@@ -277,4 +389,4 @@ def read_budget(document):
         ):
             total = Field(sum(entry.amount.value for entry in entries), total.refs)
 
-    return Budget(entries, total, issues)
+    return Budget(entries, total, issues, title, columns)

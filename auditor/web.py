@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from flask import Flask, abort, jsonify, request, send_file
 
-from .agent import AuditError, Qwen, run_audit
+from .agent import AuditError, Qwen, qwen_endpoint, run_audit
 from .documents import (
     MAX_FILE,
     REQUIRED_ROLES,
@@ -20,7 +20,6 @@ from .documents import (
     load_document,
 )
 from .page_ocr import OCRSession, local_address
-from .reference import run_reference
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 EXAMPLE_NAMES = {
@@ -30,6 +29,8 @@ EXAMPLE_NAMES = {
     "report": "Итоговый отчёт.pdf",
 }
 DEMO_IDS = ("05", "06")
+RESULT_STATUSES = {"done", "partial"}
+TERMINAL_STATUSES = {*RESULT_STATUSES, "failed"}
 DEMO_ROOT = EXAMPLES / "benchmark" / "demo"
 DEMO_NAMES = {role: role + suffix for role, (_, suffix) in ROLES.items()}
 SESSION_TTL = 3600
@@ -43,7 +44,6 @@ ARCHIVE_HINT = (
 @dataclass
 class Job:
     files: dict[str, tuple[str, bytes]]
-    example: str | None = None
     mode: str = "rules"
     local_ocr: bool = False
     id: str = field(default_factory=lambda: uuid4().hex)
@@ -62,7 +62,7 @@ class Job:
             "phase": self.phase,
             "progress": self.progress,
         }
-        if self.status == "done":
+        if self.status in RESULT_STATUSES:
             value.update(
                 result=self.result,
                 documents=[doc.public() for doc in self.documents.values()],
@@ -74,8 +74,9 @@ class Job:
 
 def create_app(model_factory=None):
     app = Flask(__name__)
-    qwen_enabled = model_factory is not None or bool(
-        os.getenv("QWEN_BASE_URL", "").strip()
+    qwen_enabled = (
+        model_factory is not None
+        or qwen_endpoint(os.getenv("QWEN_BASE_URL", "").strip()) is not None
     )
     model_factory = model_factory or Qwen.from_env
     ocr_url = os.getenv("OCR_LOCAL_URL", "")
@@ -95,7 +96,7 @@ def create_app(model_factory=None):
     def get_job(job_id):
         job = jobs.get(job_id)
         if job is None or (
-            job.status in {"done", "failed"} and monotonic() - job.changed > SESSION_TTL
+            job.status in TERMINAL_STATUSES and monotonic() - job.changed > SESSION_TTL
         ):
             jobs.pop(job_id, None)
             abort(404, "Проверка больше недоступна.")
@@ -124,11 +125,7 @@ def create_app(model_factory=None):
                     job.phase = "Проверка документов с Qwen"
                     job.progress = step
 
-            if job.example in {"sample", "corrected"}:
-                with lock:
-                    job.phase = "Проверка локального сценария"
-                result = run_reference(docs, job.example)
-            elif job.mode == "qwen":
+            if job.mode == "qwen":
                 result = run_audit(docs, model_factory(), progress, app.logger.warning)
             else:
                 from .rules import run_rules
@@ -139,8 +136,9 @@ def create_app(model_factory=None):
             with lock:
                 job.documents = docs
                 job.result = result
-                job.phase = "Проверка завершена"
-                job.status = "done"
+                partial = result["execution"].get("status") == "partial"
+                job.phase = "Частичный отчёт" if partial else "Проверка завершена"
+                job.status = "partial" if partial else "done"
                 job.changed = monotonic()
         except (AuditError, DocumentError, ValueError) as error:
             fail(job, str(error))
@@ -222,33 +220,28 @@ def create_app(model_factory=None):
         variant = request.form.get("example")
         mode = request.form.get("mode", "rules")
         ocr = request.form.get("ocr", "tesseract")
+        if mode not in {"rules", "qwen"}:
+            abort(400, "Выберите проверку по правилам или с Qwen.")
+        if mode == "qwen" and not qwen_enabled:
+            abort(400, "Аудит с Qwen выключен. Выберите локальную проверку.")
         if variant is not None:
             if (
                 variant not in {"sample", "corrected", *DEMO_IDS}
                 or request.files
-                or "mode" in request.form
+                or (variant in DEMO_IDS and "mode" in request.form)
                 or "ocr" in request.form
             ):
                 abort(400, "Выберите один синтетический комплект.")
-            if variant in DEMO_IDS:
-                root = DEMO_ROOT / variant
-                files = {
-                    role: (name, (root / name).read_bytes())
-                    for role, name in DEMO_NAMES.items()
-                    if (root / name).is_file()
-                }
-                if not set(REQUIRED_ROLES) <= files.keys():
-                    abort(404, "Этот синтетический комплект отсутствует в поставке.")
-            else:
-                files = {
-                    role: (name, (EXAMPLES / variant / name).read_bytes())
-                    for role, name in EXAMPLE_NAMES.items()
-                }
+            root = (DEMO_ROOT if variant in DEMO_IDS else EXAMPLES) / variant
+            names = DEMO_NAMES if variant in DEMO_IDS else EXAMPLE_NAMES
+            files = {
+                role: (name, (root / name).read_bytes())
+                for role, name in names.items()
+                if (root / name).is_file()
+            }
+            if not set(REQUIRED_ROLES) <= files.keys():
+                abort(404, "Этот синтетический комплект отсутствует в поставке.")
         else:
-            if mode not in {"rules", "qwen"}:
-                abort(400, "Выберите проверку по правилам или с Qwen.")
-            if mode == "qwen" and not qwen_enabled:
-                abort(400, "Аудит с Qwen выключен. Выберите локальную проверку.")
             if ocr not in {"tesseract", "local"}:
                 abort(400, "Выберите Tesseract или настроенный локальный OCR.")
             if ocr == "local" and (ocr_address is None or mode != "rules"):
@@ -280,11 +273,11 @@ def create_app(model_factory=None):
                 if not data:
                     abort(400, f"{label} «{name}» пуст.")
                 files[role] = name, data
-        job = Job(files, example=variant, mode=mode, local_ocr=ocr == "local")
+        job = Job(files, mode=mode, local_ocr=ocr == "local")
         with lock:
             for job_id, item in list(jobs.items()):
                 if (
-                    item.status in {"done", "failed"}
+                    item.status in TERMINAL_STATUSES
                     and monotonic() - item.changed > SESSION_TTL
                 ):
                     del jobs[job_id]
@@ -303,11 +296,25 @@ def create_app(model_factory=None):
         with lock:
             return jsonify(get_job(job_id).state())
 
+    @app.get("/api/jobs/<job_id>/result.json")
+    def download_result(job_id):
+        with lock:
+            job = get_job(job_id)
+            if job.status not in RESULT_STATUSES:
+                abort(409, "Отчёт ещё недоступен.")
+            state = job.state()
+        response = jsonify(state)
+        response.headers.set(
+            "Content-Disposition", "attachment", filename=f"audit-{job_id}.json"
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.post("/api/jobs/<job_id>/release")
     def release(job_id):
         with lock:
             job = get_job(job_id)
-            if job.status not in {"done", "failed"}:
+            if job.status not in TERMINAL_STATUSES:
                 abort(409, "Место можно освободить после завершения проверки.")
             del jobs[job_id]
             return "", 204
@@ -316,7 +323,7 @@ def create_app(model_factory=None):
     def retry(job_id):
         with lock:
             job = get_job(job_id)
-            if job.status != "failed":
+            if job.status not in {"failed", "partial"}:
                 abort(409, "Повтор доступен после прерванной проверки.")
             schedule(job)
             return jsonify(job.state()), 202
@@ -325,7 +332,7 @@ def create_app(model_factory=None):
     def original(job_id, role):
         with lock:
             job = get_job(job_id)
-            if job.status != "done" or role not in job.files:
+            if job.status not in RESULT_STATUSES or role not in job.files:
                 abort(404, "Документ недоступен.")
             name, data = job.files[role]
         return send_file(
@@ -340,7 +347,7 @@ def create_app(model_factory=None):
         with lock:
             job = get_job(job_id)
             if (
-                job.status != "done"
+                job.status not in RESULT_STATUSES
                 or role not in job.documents
                 or page not in job.documents[role].scans
             ):

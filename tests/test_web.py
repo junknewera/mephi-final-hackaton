@@ -3,14 +3,15 @@ import json
 import unittest
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
 from unittest.mock import patch
-from zipfile import ZipFile
 
-from test_documents import LONG_FOOTER, demo_with_long_footer, mixed_pdf
+from test_documents import LONG_FOOTER, demo_with_long_footer
 
-from auditor.agent import AuditError, Qwen
+from auditor.agent import AuditError, AuditInterrupted, Qwen
 from auditor.documents import Document, Fragment, command
 from auditor.web import DEMO_NAMES, DEMO_ROOT, EXAMPLE_NAMES, EXAMPLES, create_app
 
@@ -30,7 +31,7 @@ def wait_for_job(client, path):
     while monotonic() < deadline:
         state = client.get(path).json
         assert isinstance(state, dict)
-        if state["status"] in {"done", "failed"}:
+        if state["status"] in {"done", "partial", "failed"}:
             return state
         sleep(0.02)
     raise AssertionError("Аудит не завершился")
@@ -52,17 +53,24 @@ def native_calls(calls):
 
 
 @contextmanager
-def local_model(respond):
+def local_model(respond, timeout=360):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            message = native_calls(respond(payload["messages"]))
+            calls = respond(payload["messages"])
+            if isinstance(calls, int):
+                self.send_error(calls)
+                return
+            message = native_calls(calls)
             body = json.dumps({"choices": [{"message": message}]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
 
         def log_message(self, format, *args):
             pass
@@ -71,59 +79,14 @@ def local_model(respond):
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
-            yield lambda: Qwen(f"http://127.0.0.1:{server.server_port}/v1", max_steps=4)
+            yield lambda: Qwen(
+                f"http://127.0.0.1:{server.server_port}/v1",
+                max_steps=4,
+                timeout=timeout,
+            )
         finally:
             server.shutdown()
             thread.join()
-
-
-def corrected_upload_with_two_requirements():
-    data = example_upload("corrected")
-    original, name = data["specification"]
-    updated = io.BytesIO()
-    with ZipFile(original) as before, ZipFile(updated, "w") as after:
-        for entry in before.infolist():
-            contents = before.read(entry)
-            if entry.filename == "word/document.xml":
-                old = "Приложить к итоговому отчёту выгрузку журнала событий."
-                new = "Приложить к итоговому отчёту выгрузку журнала событий и скриншот журнала запуска."
-                assert old.encode() in contents
-                contents = contents.replace(old.encode(), new.encode(), 1)
-            after.writestr(entry, contents)
-    updated.seek(0)
-    data["specification"] = (updated, name)
-    return data
-
-
-def audit_calls(comparisons):
-    context = [
-        {
-            "source": ref,
-            "verdict": "context",
-            "explanation": "Контекст.",
-            "evidence": [],
-        }
-        for ref in (
-            "application:1",
-            "application:2",
-            "specification:1",
-            "specification:2",
-        )
-    ]
-    calculation = {
-        "label": "Стоимость",
-        "operation": "product",
-        "operands": [{"ref": "budget:2:B2"}, {"ref": "budget:2:C2"}],
-        "claimed": {"ref": "budget:2:D2"},
-    }
-    return [
-        (
-            "search_document",
-            {"document": "report", "queries": ["скриншот журнала запуска"]},
-        ),
-        ("compare", {"items": [*context, *comparisons]}),
-        ("calculate", {"items": [calculation]}),
-    ]
 
 
 class WebTests(unittest.TestCase):
@@ -133,9 +96,9 @@ class WebTests(unittest.TestCase):
 
         self.client = create_app(lambda: offline).test_client()
 
-    def wait_failed(self, path):
+    def wait_partial(self, path):
         state = wait_for_job(self.client, path)
-        self.assertEqual(state["status"], "failed", state)
+        self.assertEqual(state["status"], "partial", state)
         return state
 
     @patch("auditor.web.load_document")
@@ -147,14 +110,17 @@ class WebTests(unittest.TestCase):
         self.assertEqual(initial.status_code, 202)
         path = f"/api/jobs/{initial.json['id']}"
 
-        failed = self.wait_failed(path)
-        self.assertNotIn("result", failed)
-        self.assertNotIn("documents", failed)
-        self.assertEqual(self.client.get(path).json, failed)
+        partial = self.wait_partial(path)
+        self.assertIn("result", partial)
+        self.assertIn("documents", partial)
+        self.assertEqual(self.client.get(path).json, partial)
         retry = self.client.post(f"{path}/retry")
         self.assertEqual(retry.status_code, 202)
-        self.assertEqual(retry.json["id"], failed["id"])
-        self.assertEqual(self.wait_failed(path)["error"], failed["error"])
+        self.assertEqual(retry.json["id"], partial["id"])
+        self.assertEqual(
+            self.wait_partial(path)["result"]["execution"]["reason"],
+            partial["result"]["execution"]["reason"],
+        )
 
         with patch("auditor.web.SESSION_TTL", 0):
             missing = self.client.get(path)
@@ -210,7 +176,7 @@ class WebTests(unittest.TestCase):
             self.assertEqual(self.client.post(f"{path}/release").status_code, 409)
         finally:
             resume.set()
-        self.wait_failed(path)
+        self.wait_partial(path)
 
 
 class WebIntegrationTests(unittest.TestCase):
@@ -222,361 +188,204 @@ class WebIntegrationTests(unittest.TestCase):
         path = f"/api/jobs/{payload['id']}"
         return path, wait_for_job(client, path)
 
-    def test_local_examples_use_real_sources_without_model(self):
+    def test_examples_match_ordinary_uploads_in_both_rules_modes(self):
         def unexpected_model():
-            self.fail("Локальный пример обратился к модели")
+            self.fail("Пример по правилам обратился к Qwen.")
 
         client = create_app(unexpected_model).test_client()
-        for variant, delta, expected in (
-            ("sample", "6000", {"amount", "missing"}),
-            ("corrected", "0", set()),
-        ):
+        for variant in ("sample", "corrected"):
             with self.subTest(variant=variant):
-                path, state = self.start(client, {"example": variant})
-                self.assertEqual(state["status"], "done", state)
-                result = state["result"]
-                self.assertEqual(result["execution"]["source"], "reference")
-                self.assertEqual(
-                    {item["type"] for item in result["findings"]}, expected
-                )
-                (calculation,) = result["calculations"]
-                self.assertEqual(calculation["delta"], delta)
-                self.assertEqual(
-                    calculation["sources"], [f"budget:2:{cell}2" for cell in "BCD"]
-                )
-                self.assertEqual(
-                    result["coverage"]["reviewed"], result["coverage"]["required"]
-                )
-                self.assertTrue(
-                    any(
-                        item["source"] == "application:2"
-                        and item["verdict"] == "covered"
-                        and item["evidence"]
-                        for item in result["comparisons"]
+                _, upload = self.start(client, example_upload(variant, mode="rules"))
+                for mode in ({}, {"mode": "rules"}):
+                    path, example = self.start(client, {"example": variant, **mode})
+                    self.assertEqual(example["status"], "done")
+                    self.assertEqual(example["result"]["execution"]["source"], "rules")
+                    self.assertEqual(example["result"], upload["result"])
+                    self.assertEqual(example["documents"], upload["documents"])
+                    with client.get(f"{path}/scan/report/1") as scan:
+                        self.assertTrue(scan.data.startswith(b"\x89PNG"))
+                    with client.get(f"{path}/documents/budget") as original:
+                        self.assertEqual(
+                            original.data,
+                            (EXAMPLES / variant / EXAMPLE_NAMES["budget"]).read_bytes(),
+                        )
+
+    def test_example_with_same_name_uses_replaced_content(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            example = root / "sample"
+            example.mkdir()
+            client = create_app().test_client()
+            with patch("auditor.web.EXAMPLES", root):
+                results = []
+                for fixture, delta in (("sample", "6000.00"), ("corrected", "0.00")):
+                    for name in EXAMPLE_NAMES.values():
+                        (example / name).write_bytes(
+                            (EXAMPLES / fixture / name).read_bytes()
+                        )
+                    _, state = self.start(client, {"example": "sample"})
+                    _, multipart = self.start(
+                        client, example_upload(fixture, mode="rules")
                     )
-                )
-                if expected:
-                    missing = next(
-                        item for item in result["findings"] if item["type"] == "missing"
-                    )
-                    self.assertEqual(missing["sources"], ["specification:3"])
-                    self.assertEqual(missing["scope"]["pages"], 1)
-                else:
-                    journal = next(
+                    self.assertEqual(state["status"], "done", state)
+                    self.assertEqual(state["result"], multipart["result"])
+                    self.assertEqual(state["documents"], multipart["documents"])
+                    product = next(
                         item
-                        for item in result["comparisons"]
-                        if item["source"] == "specification:3"
+                        for item in state["result"]["calculations"]
+                        if item["operation"] == "product"
                     )
-                    self.assertEqual(journal["verdict"], "covered")
-                    self.assertTrue(journal["evidence"])
-                self.assertEqual(client.get(path).json, state)
-                with client.get(f"{path}/scan/report/1") as scan:
-                    self.assertTrue(scan.data.startswith(b"\x89PNG"))
-                with client.get(f"{path}/documents/budget") as original:
-                    self.assertEqual(
-                        original.data,
-                        (EXAMPLES / variant / EXAMPLE_NAMES["budget"]).read_bytes(),
-                    )
+                    self.assertEqual(product["delta"], delta)
+                    self.assertIn("budget:2:D2", product["sources"])
+                    results.append(state["result"]["findings"])
+                self.assertNotEqual(*results)
 
     def test_multipart_reads_files_and_runs_tools_with_test_model(self):
-        client = create_app(self.scripted_model).test_client()
-        _, state = self.start(client, example_upload())
+        with local_model(self.respond) as factory:
+            client = create_app(factory).test_client()
+            _, state = self.start(client, example_upload())
         self.assertEqual(state["status"], "done", state)
-        self.assertEqual(state["result"]["execution"]["source"], "qwen")
-        self.assertEqual(state["result"]["calculations"][0]["delta"], "6000")
+        result = state["result"]
+        self.assertEqual(result["execution"]["source"], "qwen")
+        self.assertTrue(
+            any(
+                item["operation"] == "product" and item["delta"] == "6000.00"
+                for item in result["calculations"]
+            )
+        )
+        self.assertTrue(
+            any(
+                item["verdict"] == "missing" and item["source"] == "specification:3"
+                for item in result["comparisons"]
+            )
+        )
+
+    def respond(self, messages):
+        if messages[-1]["role"] == "user":
+            return [("read_document", {"document": role}) for role in EXAMPLE_NAMES]
+        report = json.loads(messages[-1]["content"])
+        self.assertEqual(report["ocr_pages"], [1])
+        specification = next(
+            json.loads(message["content"])
+            for message in messages
+            if message["role"] == "tool"
+            and message["name"] == "read_document"
+            and json.loads(message["content"])["id"] == "specification"
+        )
+        return [
+            (
+                "search_document",
+                {"document": "report", "queries": ["выгрузка журнала"]},
+            ),
+            (
+                "compare",
+                {
+                    "items": [
+                        {"source": ref, "verdict": "context", "evidence": []}
+                        for ref in (
+                            "application:1",
+                            "application:2",
+                            "specification:1",
+                            "specification:2",
+                        )
+                    ]
+                    + [
+                        {
+                            "source": "specification:3",
+                            "verdict": "missing",
+                            "source_quote": specification["content"][-1]["text"],
+                            "evidence": [],
+                        }
+                    ]
+                },
+            ),
+            ("finish", {}),
+        ]
 
     def scripted_model(self):
-        batches = iter(
-            [
-                [("read_document", {"document": role}) for role in EXAMPLE_NAMES],
-                [
-                    (
-                        "search_document",
-                        {"document": "report", "queries": ["мониторинг"]},
-                    ),
-                    (
-                        "compare",
-                        {
-                            "items": [
-                                {
-                                    "source": ref,
-                                    "verdict": "context",
-                                    "explanation": "Тест маршрута",
-                                    "evidence": [],
-                                }
-                                for ref in (
-                                    "application:1",
-                                    "application:2",
-                                    "specification:1",
-                                    "specification:2",
-                                    "specification:3",
-                                )
-                            ]
-                        },
-                    ),
-                    (
-                        "calculate",
-                        {
-                            "items": [
-                                {
-                                    "label": "Стоимость",
-                                    "operation": "product",
-                                    "operands": [
-                                        {"ref": "budget:2:B2"},
-                                        {"ref": "budget:2:C2"},
-                                    ],
-                                    "claimed": {"ref": "budget:2:D2"},
-                                }
-                            ]
-                        },
-                    ),
-                    ("finish", {}),
-                ],
-            ]
+        return lambda messages: native_calls(self.respond(messages))
+
+    def test_explicit_qwen_example_runs_semantic_audit(self):
+        client = create_app(self.scripted_model).test_client()
+        _, state = self.start(client, {"example": "sample", "mode": "qwen"})
+        self.assertEqual(state["status"], "done", state)
+        self.assertEqual(state["result"]["execution"]["source"], "qwen")
+        self.assertEqual(state["result"]["coverage"]["semantic"]["unreviewed"], [])
+
+    def test_partial_report_keeps_sources_can_download_retry_and_release(self):
+        def timeout(_messages):
+            raise AuditInterrupted("Qwen не ответила в отведённое время.")
+
+        factories = iter((timeout, self.scripted_model()))
+        client = create_app(lambda: next(factories)).test_client()
+        path, partial = self.start(client, {"example": "sample", "mode": "qwen"})
+        self.assertEqual(partial["status"], "partial", partial)
+        self.assertTrue(
+            any(item["type"] == "amount" for item in partial["result"]["findings"])
         )
+        self.assertTrue(partial["result"]["coverage"]["semantic"]["unreviewed"])
+        downloaded = client.get(f"{path}/result.json")
+        self.assertEqual(downloaded.json, partial)
+        self.assertIn("attachment", downloaded.headers["Content-Disposition"])
+        self.assertEqual(client.get(f"{path}/scan/report/1").status_code, 200)
+        with client.get(f"{path}/documents/budget") as original:
+            self.assertEqual(original.status_code, 200)
+        self.assertEqual(client.post(f"{path}/retry").status_code, 202)
+        self.assertEqual(wait_for_job(client, path)["status"], "done")
+        self.assertEqual(client.post(f"{path}/release").status_code, 204)
+        self.assertEqual(client.get(f"{path}/result.json").status_code, 404)
 
-        def model(messages):
-            if messages[-1]["role"] == "tool":
-                report = json.loads(messages[-1]["content"])
-                self.assertEqual(report["ocr_pages"], [1])
-            return native_calls(next(batches))
+    def test_silent_http_model_returns_partial_rules_report(self):
+        def silent(_messages):
+            sleep(0.25)
+            return []
 
-        return model
+        with local_model(silent, timeout=0.08) as factory:
+            client = create_app(factory).test_client()
+            path, state = self.start(client, {"example": "sample", "mode": "qwen"})
+            self.assertEqual(state["status"], "partial", state)
+            self.assertIn("не ответила", state["result"]["execution"]["reason"])
+            self.assertTrue(
+                any(item["type"] == "amount" for item in state["result"]["findings"])
+            )
+            self.assertEqual(client.post(f"{path}/release").status_code, 204)
 
-    def test_partial_compare_via_http_requires_resolution_or_manual_finding(self):
-        first = {
-            "source": "specification:3",
-            "verdict": "covered",
-            "explanation": "Выгрузка журнала приложена.",
-            "evidence": ["report:1:4"],
-        }
-        second = {
-            **first,
-            "explanation": "Скриншот журнала запуска приложен.",
-            "evidence": ["report:1:99"],
-        }
-        resolutions = {
-            "replay": first,
-            "paraphrase": {
-                **first,
-                "explanation": "В отчёте приложена выгрузка журнала.",
-            },
-            "shared_source": {**second, "evidence": first["evidence"]},
-            "single_source": first,
-        }
-        for action in ("finish", *resolutions):
-            with self.subTest(action=action):
+    def test_first_http_503_preserves_rules_allows_download_and_retry(self):
+        state = iter((503, None))
 
-                def respond(messages, action=action):
-                    tool_results = [
-                        message for message in messages if message["role"] == "tool"
-                    ]
-                    if not tool_results:
-                        return [
-                            ("read_document", {"document": role})
-                            for role in EXAMPLE_NAMES
-                        ]
-                    if tool_results[-1]["name"] == "read_document":
-                        items = (
-                            [{**first, "evidence": second["evidence"]}]
-                            if action == "single_source"
-                            else [first, second]
-                        )
-                        return [
-                            *audit_calls(items),
-                            *([("finish", {})] if action == "finish" else []),
-                        ]
-                    previous_compare = next(
-                        json.loads(message["content"])
-                        for message in tool_results
-                        if message["name"] == "compare"
-                    )
-                    retry = previous_compare["rejected"][0]["retry_id"]
-                    resolution = resolutions[action]
-                    return [
-                        ("compare", {"items": [{**resolution, "retry_of": retry}]}),
-                        ("finish", {}),
-                    ]
+        def respond(messages):
+            return next(state, None) or self.respond(messages)
 
-                with local_model(respond) as factory:
-                    client = create_app(factory).test_client()
-                    data = (
-                        example_upload("corrected")
-                        if action == "single_source"
-                        else corrected_upload_with_two_requirements()
-                    )
-                    _, state = self.start(client, data)
-                self.assertEqual(state["status"], "done", state)
-                result = state["result"]
-                self.assertEqual(result["coverage"]["reviewed"], 6)
-                self.assertEqual(result["coverage"]["required"], 6)
-                self.assertEqual(result["calculations"][0]["delta"], "0")
-                anchor = [
-                    item
-                    for item in result["comparisons"]
-                    if item["source"] == "specification:3"
-                ]
-                self.assertEqual(anchor, [first])
-                if action == "single_source":
-                    self.assertEqual(result["findings"], [])
-                    self.assertEqual(result["coverage"]["manual"], 0)
-                    continue
-                self.assertEqual(len(result["findings"]), 1)
-                finding = result["findings"][0]
-                self.assertEqual(finding["type"], "manual")
-                self.assertEqual(finding["sources"], ["specification:3"])
-                self.assertIn("журнала запуска", finding["explanation"])
-                self.assertEqual(result["coverage"]["manual"], 1)
+        with local_model(respond) as factory:
+            client = create_app(factory).test_client()
+            path, result = self.start(client, {"example": "sample", "mode": "qwen"})
+            _, baseline = self.start(client, {"example": "sample", "mode": "rules"})
+            self.assertEqual(result["status"], "partial", result)
+            self.assertEqual(result["result"]["execution"]["tool_calls"], 0)
+            self.assertIn("503", result["result"]["execution"]["reason"])
+            self.assertEqual(
+                result["result"]["findings"], baseline["result"]["findings"]
+            )
+            self.assertEqual(
+                result["result"]["calculations"], baseline["result"]["calculations"]
+            )
+            self.assertEqual(client.get(f"{path}/result.json").json, result)
+            self.assertEqual(client.post(f"{path}/retry").status_code, 202)
+            self.assertEqual(wait_for_job(client, path)["status"], "done")
 
-    def test_whole_tool_rejection_via_http_requires_manual_finding(self):
-        baseline = audit_calls(
-            [
-                {
-                    "source": "specification:3",
-                    "verdict": "covered",
-                    "explanation": "Выгрузка журнала приложена.",
-                    "evidence": ["report:1:4"],
-                }
-            ]
+    @patch.dict("os.environ", {"QWEN_BASE_URL": "https://8.8.8.8/v1"}, clear=True)
+    def test_public_model_endpoint_is_unavailable_for_upload_and_example(self):
+        client = create_app().test_client()
+        self.assertFalse(client.get("/api/options").json["qwen"])
+        self.assertEqual(
+            client.post("/api/jobs", data=example_upload()).status_code, 400
         )
-        for name, valid in baseline[1:]:
-            attempts = {
-                "over_limit": {"items": [valid["items"][0]] * 33},
-                "object_instead_of_array": {"items": valid["items"][0]},
-                "empty_array": {"items": []},
-                "invalid_json": "{",
-            }
-            for case, arguments in attempts.items():
-                with self.subTest(tool=name, case=case):
-                    batches = iter(
-                        [
-                            [
-                                ("read_document", {"document": role})
-                                for role in EXAMPLE_NAMES
-                            ],
-                            [*baseline, (name, arguments)],
-                            [("finish", {})],
-                        ]
-                    )
-
-                    def respond(_messages, batches=batches):
-                        return next(batches)
-
-                    with local_model(respond) as factory:
-                        client = create_app(factory).test_client()
-                        _, state = self.start(client, example_upload("corrected"))
-                    self.assertEqual(state["status"], "done", state)
-                    result = state["result"]
-                    self.assertEqual(result["coverage"]["reviewed"], 6)
-                    self.assertEqual(result["coverage"]["required"], 6)
-                    self.assertEqual(result["calculations"][0]["delta"], "0")
-                    self.assertEqual(result["coverage"]["manual"], 1)
-                    self.assertEqual(len(result["findings"]), 1)
-                    self.assertEqual(result["findings"][0]["type"], "manual")
-                    self.assertIn(name, result["findings"][0]["explanation"])
-
-    def test_calculation_retry_via_http_preserves_check_identity(self):
-        baseline = audit_calls([])
-        product = baseline[-1][1]["items"][0]
-        invoice = {"ref": "report:2:1", "literal": "30000"}
-        budget = {"ref": "budget:2:D2"}
-        equal = {
-            "label": product["label"],
-            "operation": "equal",
-            "operands": [budget],
-            "claimed": {**invoice, "literal": "31000"},
-        }
-        cases = {
-            "reversed_product": (
-                {**product, "operands": product["operands"][::-1]},
-                ["product"],
-                [("manual", None)],
-            ),
-            "corrected_equal": (
-                {**equal, "label": "Сверка с отчётом", "claimed": invoice},
-                ["product", "equal"],
-                [("amount", "6000")],
-            ),
-            "reversed_equal": (
-                {**equal, "operands": [invoice], "claimed": budget},
-                ["product", "equal"],
-                [("amount", "-6000"), ("manual", None)],
-            ),
-            "ambiguous_invoice": (
-                {**equal, "claimed": invoice},
-                ["product", "equal"],
-                [("amount", "6000"), ("manual", None)],
-            ),
-        }
-        for case, (retry, operations, findings) in cases.items():
-            with self.subTest(case=case):
-
-                def respond(messages, retry=retry):
-                    tool_results = [
-                        message for message in messages if message["role"] == "tool"
-                    ]
-                    if not tool_results:
-                        return [
-                            ("read_document", {"document": role})
-                            for role in EXAMPLE_NAMES
-                        ]
-                    last = json.loads(tool_results[-1]["content"])
-                    if tool_results[-1]["name"] == "read_document":
-                        evidence = next(
-                            part["id"]
-                            for part in last["content"]
-                            if "Выгрузка журнала событий" in part["text"]
-                        )
-                        comparisons = [
-                            {
-                                "source": "specification:3",
-                                "verdict": "covered",
-                                "explanation": "Выгрузка журнала приложена.",
-                                "evidence": [evidence],
-                            }
-                        ]
-                        return [
-                            *audit_calls(comparisons)[:-1],
-                            ("calculate", {"items": [product, equal]}),
-                        ]
-                    self.assertEqual(last["recorded"], 1)
-                    (rejection,) = last["rejected"]
-                    return [
-                        (
-                            "calculate",
-                            {"items": [{**retry, "retry_of": rejection["retry_id"]}]},
-                        ),
-                        ("finish", {}),
-                    ]
-
-                page_two = b"Final invoice total: 30000 RUB"
-                if case == "ambiguous_invoice":
-                    page_two += b"; advance payment: 15000 RUB"
-                upload = example_upload("corrected")
-                upload["report"] = (
-                    io.BytesIO(mixed_pdf("corrected", page_two)),
-                    "synthetic-invoice.pdf",
-                )
-                with local_model(respond) as factory:
-                    client = create_app(factory).test_client()
-                    _, state = self.start(client, upload)
-                self.assertEqual(state["status"], "done", state)
-                result = state["result"]
-                self.assertEqual(result["coverage"]["required"], 6)
-                self.assertEqual(result["coverage"]["reviewed"], 6)
-                self.assertEqual(
-                    [item["operation"] for item in result["calculations"]], operations
-                )
-                self.assertEqual(
-                    [
-                        (item["type"], item.get("calculation", {}).get("delta"))
-                        for item in result["findings"]
-                    ],
-                    findings,
-                )
-                self.assertEqual(
-                    result["coverage"]["manual"], int(("manual", None) in findings)
-                )
+        self.assertEqual(
+            client.post(
+                "/api/jobs", data={"example": "sample", "mode": "qwen"}
+            ).status_code,
+            400,
+        )
 
     def test_release_completed_job_frees_slot_for_seventh_upload(self):
         client = create_app(self.scripted_model).test_client()

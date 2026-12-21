@@ -15,7 +15,7 @@ from .corpus import FILENAMES, REQUIRED
 
 # Подтверждённые типы в findings от auditor.rules.run_rules. Любой код также
 # может появиться с типом manual при нехватке данных для проверки.
-CONFIRMED_TYPES = {
+REFERENCE_TYPES = {
     "budget_product": "amount",
     "budget_total": "amount",
     "contract_total": "amount",
@@ -32,7 +32,25 @@ CONFIRMED_TYPES = {
     "missing_upd": "missing",
     "missing_payment": "missing",
 }
-CODES = set(CONFIRMED_TYPES)
+CODES = set(REFERENCE_TYPES)
+# Разметка 14 комплектов остаётся фиксированной. Дополнительные срабатывания
+# правил попадают в FP или manual_extra по тем же критериям.
+CONFIRMED_TYPES = {
+    **REFERENCE_TYPES,
+    "budget_report_total": "amount",
+    "budget_duplicate": "conflict",
+    "task_rate": "conflict",
+    "application_ref": "conflict",
+    "task_number": "conflict",
+    "task_category": "conflict",
+    "task_hours": "conflict",
+    "task_deadline": "conflict",
+    "task_duplicate": "conflict",
+    "task_scope": "conflict",
+    "task_extra": "conflict",
+    "task_missing": "missing",
+    "task_attachment": "missing",
+}
 HERE = Path(__file__).resolve().parent
 
 

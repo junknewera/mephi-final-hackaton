@@ -4,14 +4,22 @@
 !auditor/agent.py
 !auditor/documents.py
 !auditor/page_ocr.py
-!auditor/reference.py
+!auditor/qwen_evidence.py
 !auditor/rules.py
+!auditor/rules_attributes.py
 !auditor/rules_budget.py
 !auditor/rules_core.py
+!auditor/rules_costs.py
 !auditor/rules_fields.py
+!auditor/rules_narrative.py
+!auditor/rules_tasks.py
+!auditor/rules_tasks_attachments.py
+!auditor/rules_tasks_extract.py
 !auditor/web.py
 !auditor/static/app.js
 !auditor/static/index.html
+!auditor/static/results.css
+!auditor/static/results.js
 !auditor/static/style.css
 !examples/sample/Заявка.docx
 !examples/sample/Техническое задание.docx

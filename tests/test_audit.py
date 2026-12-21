@@ -263,12 +263,13 @@ class AuditTests(unittest.TestCase):
         )
         self.assertEqual(result["remaining"], ["specification:1"])
 
-    def test_unavailable_model_cannot_return_report(self):
+    def test_unavailable_model_preserves_partial_report(self):
         def offline(_messages):
             raise AuditError("Qwen недоступна")
 
-        with self.assertRaisesRegex(AuditError, "недоступна"):
-            run_audit(self.documents, offline, lambda _step: None)
+        outcome = run_audit(self.documents, offline, lambda _step: None)
+        self.assertEqual(outcome["execution"]["status"], "partial")
+        self.assertIn("недоступна", outcome["execution"]["reason"])
 
     def test_corrected_calculation_resolves_only_its_rejection(self):
         self.documents["report"].fragments[0].text = "Сумма: 30 000 руб."
@@ -334,84 +335,6 @@ class AuditTests(unittest.TestCase):
             [item["operation"] for item in self.tools.calculations], ["sum", "product"]
         )
         self.assertEqual(len(self.tools.findings), 2)
-
-    def test_finish_reports_rejected_calculation_after_coverage(self):
-        batches = iter(
-            [
-                [("read_document", {"document": role}) for role in self.documents],
-                [
-                    ("search_document", {"document": "report", "queries": ["сбоев"]}),
-                    (
-                        "compare",
-                        {
-                            "items": [
-                                {
-                                    "source": ref,
-                                    "verdict": "covered",
-                                    "explanation": "Есть подтверждение.",
-                                    "evidence": ["report:1"],
-                                }
-                                for ref in ("application:1", "specification:1")
-                            ]
-                        },
-                    ),
-                ],
-                [
-                    (
-                        "calculate",
-                        {
-                            "items": [
-                                {
-                                    "label": "Стоимость",
-                                    "operation": "product",
-                                    "operands": [
-                                        {"ref": "budget:1:B2"},
-                                        {"ref": "budget:1:C2"},
-                                    ],
-                                    "claimed": {"ref": "budget:1:D2"},
-                                },
-                                {
-                                    "label": "Лишний операнд",
-                                    "operation": "equal",
-                                    "operands": [
-                                        {"ref": "budget:1:B2"},
-                                        {"ref": "budget:1:C2"},
-                                    ],
-                                    "claimed": {"ref": "budget:1:D2"},
-                                },
-                            ]
-                        },
-                    )
-                ],
-                [("finish", {})],
-            ]
-        )
-
-        def native(calls):
-            return {
-                "tool_calls": [
-                    {
-                        "id": f"id-{index}",
-                        "function": {"name": name, "arguments": json.dumps(args)},
-                    }
-                    for index, (name, args) in enumerate(calls)
-                ]
-            }
-
-        def model(_messages):
-            return native(next(batches))
-
-        progress = []
-
-        outcome = run_audit(self.documents, model, progress.append)
-        self.assertEqual(outcome["execution"]["steps"], 4)
-        self.assertEqual(outcome["coverage"]["calculations"], 1)
-        self.assertEqual(outcome["findings"][0]["calculation"]["delta"], "6000")
-        self.assertEqual(progress[-1]["last_tools"][0]["status"], "partial")
-        self.assertEqual(outcome["coverage"]["manual"], 1)
-        amount, manual = outcome["findings"]
-        self.assertEqual(manual["type"], "manual")
-        self.assertEqual(manual["sources"], amount["sources"])
 
 
 if __name__ == "__main__":

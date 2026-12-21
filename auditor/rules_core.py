@@ -65,6 +65,7 @@ class Field:
     value: object = None
     refs: tuple[str, ...] = ()
     issue: str = ""
+    absent: bool = False
 
     def __bool__(self):
         return not self.issue and self.value is not None

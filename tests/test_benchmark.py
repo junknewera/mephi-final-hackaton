@@ -140,6 +140,21 @@ class BenchmarkTests(unittest.TestCase):
             score([compare_codes(set(), set(), set(), set())])["precision"]
         )
 
+    def test_findings_outside_original_labels_are_not_filtered(self):
+        actual, manual = classify_findings(
+            {
+                "execution": {"source": "rules"},
+                "findings": [
+                    {"code": "task_missing", "type": "missing"},
+                    {"code": "budget_report_total", "type": "amount"},
+                    {"code": "task_hours", "type": "manual"},
+                ],
+            }
+        )
+        row = compare_codes(set(), set(), actual, manual)
+        self.assertEqual(row["fp"], ["budget_report_total", "task_missing"])
+        self.assertEqual(row["manual_extra"], ["task_hours"])
+
 
 if __name__ == "__main__":
     unittest.main()

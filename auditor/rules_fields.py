@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from auditor.rules_core import Field, money, normalize
+from auditor.rules_core import Field, clean, money, normalize
 
 PRIMARY_NAMES = {
     "act": "Акт",
@@ -41,7 +41,7 @@ DATE = (
 NUM_SIGN = r"(?:№|n(?:o\.?|[°º]))"
 IDENTIFIER = r"[\w]+(?: *[-./] *[\w]+)*"
 CONTRACT_PREFIX = (
-    r"(?:(?:по|к) )?договор(?:а|у)?"
+    r"(?:(?:по|к) )?договор(?:а|у|ом|е)?"
     r"(?: (?:оказания услуг|подряда|поставки))?"
 )
 CONTRACT_LABEL = rf"(?:(?:основание|реквизиты договора) *: *)?{CONTRACT_PREFIX}"
@@ -50,7 +50,8 @@ AMOUNT_LABEL = {
     "other": (
         r"итого(?: к оплате| по документу| по договору| по отчету| с ндс| без ндс)?"
         r"|всего(?: к оплате| с ндс| без ндс)?|к оплате"
-        r"|итоговая (?:сумма|стоимость)|сумма(?: к оплате| оплаты| платежа| по документу)?"
+        r"|итоговая (?:сумма|стоимость)|итог отчета|общая сумма"
+        r"|сумма(?: к оплате| оплаты| платежа| по документу| по отчету)?"
     ),
 }
 PERIOD_LABEL = r"период (?:выполнения работ|оказания услуг|работ)|сроки? (?:выполнения работ|оказания услуг)"
@@ -81,22 +82,80 @@ def lines(document):
                     yield value, part.id
 
 
+def unwrap_fields(text, report):
+    # Снимаем переносы только внутри распознанного реквизита. Остальные
+    # границы строк сохраняем, чтобы не приклеить к нему соседнее поле.
+    if "\n" not in text:
+        return text
+    text = "\n".join(clean(line) for line in text.splitlines())
+    flat = text.replace("\n", " ").lower()
+    chars = list(text)
+    patterns = (WRAPPED_REFERENCE, WRAPPED_TOTAL) if report else (WRAPPED_REFERENCE,)
+    for pattern in patterns:
+        previous = 0
+        for match in pattern.finditer(flat):
+            start, end = match.span()
+            if pattern is WRAPPED_TOTAL:
+                # Уточнение «по позиции» или «аванс» может остаться выше.
+                prior = re.split(r"[.!?;] ", flat[previous:start].rstrip())[-1]
+                if local := LOCAL_AMOUNT.search(prior) or PARTIAL.search(prior):
+                    start = flat.rfind(prior, previous, start) + local.start()
+                previous = end
+            if "\n\n" not in text[start:end]:
+                chars[start:end] = text[start:end].replace("\n", " ")
+    return "".join(chars)
+
+
+def field_lines(document):
+    # Перенос PDF может отделять подпись от значения в пределах страницы.
+    for part in document.fragments if document else ():
+        text = re.sub(
+            rf"({PHOTO_LABEL}) *([:=]?) *\r?\n *(?=\d)",
+            r"\1\2 ",
+            part.text.replace("ё", "е").replace("Ё", "Е"),
+            flags=re.IGNORECASE,
+        )
+        for line in unwrap_fields(text, document.role == "report").splitlines():
+            local_item = False
+            for clause in re.split(r"(?<=[.!?;])\s+(?=[А-ЯЁA-Z])", line):
+                if value := normalize(clause):
+                    if document.role == "report" and re.search(
+                        r"\b(?:задач[аеиуы]|позици[яию]|работа|этап)\s*(?:№|#|\d|:)",
+                        value,
+                    ):
+                        local_item = True
+                    if (
+                        local_item
+                        and re.search(
+                            rf"\b(?:общ|итогов|суммарн)(?:ая|ую|ой|ей) {TOTAL_NOUN}\b",
+                            value,
+                        )
+                        and not re.search(
+                            r"\b(?:по отчету|всех работ|всех услуг)\b", value
+                        )
+                    ):
+                        continue
+                    yield value, part.id
+
+
 def fallback(document):
     return tuple(part.id for part in document.fragments[:1]) if document else ()
 
 
-def candidates(document, label, value_starts=r"\S"):
+def candidates(document, label, value_starts=r"\S", *, source=lines):
     pattern = re.compile(rf"^(?:{label})(?: *[:=] *(.*)| +((?:{value_starts}).*)|$)")
     return [
         (match[1] or match[2] or "", ref)
-        for line, ref in lines(document)
+        for line, ref in source(document)
         if (match := pattern.fullmatch(line))
     ]
 
 
 def read_field(document, label, pairs, parse, *, multiple=False):
     if not pairs:
-        return Field(refs=fallback(document), issue=f"поле «{label}» не найдено")
+        return Field(
+            refs=fallback(document), issue=f"поле «{label}» не найдено", absent=True
+        )
     refs = tuple(dict.fromkeys(ref for _, ref in pairs))
     values = {}
     malformed = False
@@ -121,19 +180,73 @@ def read_field(document, label, pairs, parse, *, multiple=False):
     return Field(next(iter(values)), refs)
 
 
+# Для свободного текста нужны одновременно общий охват и денежная единица.
+TOTAL_NOUN = r"(?:сумм(?:а|у|е|ы|ой)|стоимост(?:ь|и|ью)|цен(?:а|у|е|ы|ой))"
+TOTAL_SCOPE = r"(?:(?:всех )?(?:выполненных |оказанных )?(?:работ|услуг)|по (?:всему )?(?:документу|отчету|договору)|по смете)"
+REPORT_SUM = re.compile(
+    rf"\b(?:(?:(?:общ|итогов|суммарн)(?:ая|ую|ой|ей) {TOTAL_NOUN}|итог(?:о)?|всего)"
+    rf"(?: {TOTAL_SCOPE})?|{TOTAL_NOUN} {TOTAL_SCOPE}"
+    rf"|(?:работы|услуги|отчет) (?:выполнены |оказаны )?на сумму"
+    rf"|(?:в отчете|по отчету) (?:\w+ )?{TOTAL_NOUN})"
+    r" *(?:[:=-] *)?(?:(?:состав(?:ил[аио]?|ляет)|равн[аоы]|в размере|в сумме|в) )?"
+    r"(\d(?:[\d ,.]*\d)?) *(?:руб(?:лей|ля|ль|лю|лях|ли)?|₽|р\.|rub)"
+    r"(?!\w|\.? *(?:/|за час|в час|за штуку))"
+)
+LOCAL_AMOUNT = re.compile(
+    r"\b(?:задач[аеиуы]|позици[яиюй]|этап[ауы]?|строк[аеуи]|аванс\w*|"
+    r"платеж\w*|частичн\w*|предоплат\w*|остаток|доплат\w*)\b"
+)
+REPORT_LABEL = AMOUNT_LABEL["other"] + r"|общая стоимость"
+WRAPPED_TOTAL = re.compile(
+    rf"{REPORT_SUM.pattern}(?:\.? *(?:или|либо|/|-) *\d+)?"
+    rf"|\b(?:{REPORT_LABEL}) *[:=]? *(?:\d(?:[\d ,.]*\d)?|(?:по )?{LOCAL_AMOUNT.pattern})"
+)
+
+
+def report_amounts(document, label):
+    direct = re.compile(rf"^(?:{label})(?: *[:=] *(.*)| +([0-9+\-].*)|$)")
+    for line, ref in field_lines(document):
+        if LOCAL_AMOUNT.search(line) or PARTIAL.search(line):
+            continue
+        if re.search(
+            r"\bза (?!все работы\b|все услуги\b)\w+ на (?:общую |итоговую )?сумму\b",
+            line,
+        ):
+            continue
+        found = list(REPORT_SUM.finditer(line))
+        if found:
+            for match in found:
+                # Альтернативы одного итога не разрешаем выбором первого числа.
+                if re.match(r"\.? *(?:или|либо|/|-) *\d", line[match.end() :]):
+                    yield "", ref
+                else:
+                    yield match[1], ref
+        elif match := direct.fullmatch(line):
+            raw = match[1] or match[2] or ""
+            if not re.search(
+                r"(?:руб\.?|₽|рублей|р\.) *(?:/|в час|за час|за штуку)", raw
+            ) and not re.fullmatch(DATE, raw):
+                yield raw, ref
+
+
 def amount(document, application=False):
     label = AMOUNT_LABEL["application" if application else "other"]
+    if not application and document and document.role == "report":
+        label = REPORT_LABEL
     currencies = candidates(document, CURRENCY_LABEL)
     if any(not RUBLE_CURRENCIES.fullmatch(value) for value, _ in currencies):
         return Field(
             refs=tuple(dict.fromkeys(ref for _, ref in currencies)),
             issue="валюта или единица измерения отличается от рублей либо не распознана",
         )
+    label = rf"(?:{label})(?: *, *руб\.?| *\(руб\.?\))?"
+    pairs = (
+        list(report_amounts(document, label))
+        if document and document.role == "report"
+        else candidates(document, label, r"[0-9+\-]", source=field_lines)
+    )
     return read_field(
-        document,
-        "Сумма договора" if application else "Итого",
-        candidates(document, rf"(?:{label})(?: *, *руб\.?| *\(руб\.?\))?", r"[0-9+\-]"),
-        money,
+        document, "Сумма договора" if application else "Итого", pairs, money
     )
 
 
@@ -178,7 +291,8 @@ def photo_dates(document):
     fragments = {part.id: part for part in document.fragments} if document else {}
     native_pairs = []
     raster_pairs = {}
-    for raw, ref in candidates(document, PHOTO_LABEL):
+    pairs = candidates(document, PHOTO_LABEL, source=field_lines)
+    for raw, ref in pairs:
         part = fragments[ref]
         pair = (raw.rstrip("."), ref)
         if part.page not in raster_pages:
@@ -210,7 +324,7 @@ def photo_dates(document):
                 ),
             )
     photos = tuple(Field(value, tuple(refs)) for value, refs in dates.items())
-    return Field(photos, text_dates.refs, text_dates.issue), pending
+    return Field(photos, text_dates.refs, text_dates.issue, absent=not pairs), pending
 
 
 def parse_reference(raw, *, require_date=False):
@@ -224,19 +338,58 @@ def parse_reference(raw, *, require_date=False):
     return number, when
 
 
+# Номер заявки, сумма и предмет договора могут идти в том же предложении.
+CONTRACT_MARKER = re.compile(
+    rf"(?:^{CONTRACT_LABEL} *(?:: *|(?=$))|\b{CONTRACT_PREFIX} *(?:{NUM_SIGN}|номер\b) *"
+    rf"|^номер договора\b *[:=]? *)"
+)
+# Точка внутри номера пишется слитно. Перед пробелом или переносом
+# она завершает предложение, даже если следующее начинается с даты.
+CONTRACT_ID = r"\w+(?:(?: *[-/] *|\.)\w+)*"
+CONTRACT_VALUE = re.compile(
+    rf"((?:{NUM_SIGN} *)?{CONTRACT_ID}(?: от {DATE})?)(\.?)(?:[,;] *| +)(.+)"
+)
+NEXT_FIELD = re.compile(rf"(?:и )?(?:заявк[аеиу]|договор[ау]?) *(?:{NUM_SIGN}|номер\b)")
+WRAPPED_REFERENCE = re.compile(
+    rf"\b(?:{CONTRACT_PREFIX} *(?:{NUM_SIGN}|номер\b|:)|номер договора\b *[:=]?) *"
+    rf"(?=[\w./-]*\d|[а-яa-z]+ *[-./] *\w){CONTRACT_ID}"
+    rf"(?: от (?:{DATE}|\S+))?(?:[,;]? (?:{NEXT_FIELD.pattern}|(?:или|либо|вместо|не)\b)|, \w+)?"
+)
+CONTRACT_REQUIRED = re.compile(
+    r"\b(?:указать|привести|указывается|содержать|включить|обязателен)\b.{0,50}\bномер договора\b"
+    r"|\bномер договора\b.{0,50}\b(?:указать|обязателен|должен быть указан)\b"
+)
+PHOTO_REQUIRED = re.compile(
+    r"\b(?:дат[ау] (?:фото|съемки|фотосъемки)|сфотографировать)\b"
+    r"|\b(?:приложить|представить|предоставить|включить|добавить|сделать|требу(?:ется|ются))\b"
+    r".{0,55}\b(?:фото\w*|сним\w*)\b"
+    r"|\b(?:фото\w*|сним\w*)\b.{0,45}\b(?:приложить|обязательны|требуются)\b"
+)
+PHOTO_EVIDENCE = re.compile(
+    r"(?:^|[.!?] )(?:фото|фотография|снимок)\b|\b(?:приложен\w*|прилага\w*) (?:фото\w*|сним\w*)\b"
+    r"|\b(?:фото\w*|сним\w*) (?:прилага\w*|приложен\w*)\b"
+)
+
+
+def contract_number(raw):
+    # Отделяем явный номер от следующего реквизита или продолжения фразы.
+    # Варианты номера и повреждённую дату оставляем для ручной сверки.
+    if match := CONTRACT_VALUE.fullmatch(raw):
+        value, stop, tail = match.groups()
+        prose = (stop or re.match(r"[а-я]{2,}\b", tail)) and not re.match(
+            r"(?:от|или|либо|вместо|не|до|по)\b", tail
+        )
+        if NEXT_FIELD.match(tail) or (prose and any(c.isdigit() for c in value)):
+            raw = value
+    return parse_reference(raw)[0]
+
+
 def contract_reference(document):
-    # Номер документа в его заголовке не является номером договора.
-    pattern = re.compile(
-        rf"^{CONTRACT_LABEL} *(?:: *|(?:{NUM_SIGN}|номер) *|(?=$))(.*)$"
-    )
-    pairs = [
-        (match[1], ref)
-        for line, ref in lines(document)
-        if (match := pattern.fullmatch(line))
-    ]
-    return read_field(
-        document, "Номер договора", pairs, lambda raw: parse_reference(raw)[0]
-    )
+    pairs = []
+    for line, ref in field_lines(document):
+        for marker in CONTRACT_MARKER.finditer(line):
+            pairs.append((line[marker.end() :].strip(), ref))
+    return read_field(document, "Номер договора", pairs, contract_number)
 
 
 def primary_reference(document, role):
@@ -292,12 +445,13 @@ class Requirements:
     required: dict[str, Field]
     refs: tuple[str, ...]
     complete: bool
+    mentioned: bool
 
 
 def requirements(document):
     header = re.compile(
         r"^(?:требуется(?: предоставить| представить| приложить)?"
-        r"|(?:необходимо|следует) (?:приложить|представить|предоставить)"
+        r"|(?:(?:необходимо|следует) )?(?:приложить|представить|предоставить)"
         r"|(?:подтверждающие|первичные|обязательные) документы"
         r"|перечень (?:подтверждающих|первичных|обязательных) документов)"
         r"(?: *: *(.*)| +(.+)|$)"
@@ -308,9 +462,16 @@ def requirements(document):
     )
     required = {}
     refs = []
-    active = unknown = explicit_none = False
+    primary_context = re.compile(
+        r"\b(?:комплект(?: по| документов)|перечень документов"
+        r"|(?:подтверждающие|первичные|обязательные) документы"
+        rf"|{'|'.join(PRIMARY_TYPES.values())})\b"
+    )
+    active = unknown = explicit_none = mentioned = False
     for line, ref in lines(document):
         match = header.fullmatch(line)
+        if primary_context.search(line):
+            mentioned = True
         if no_primary.fullmatch(line):
             explicit_none = True
             active = False
@@ -354,4 +515,5 @@ def requirements(document):
         },
         tuple(dict.fromkeys(refs or fallback(document))),
         (bool(required) or explicit_none) and not unknown and not contradictory,
+        mentioned or bool(required) or explicit_none,
     )

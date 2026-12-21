@@ -5,179 +5,184 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Аудит отчётности</title>
-  <link rel="stylesheet" href="/static/style.css?v=rules">
-  <script src="/static/app.js?v=rules" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=mec2">
+  <link rel="stylesheet" href="/static/results.css?v=mec2">
+  <script src="/static/app.js?v=mec2" defer></script>
+  <script src="/static/results.js?v=mec2" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="shell toolbar">
-      <a class="brand" href="/">
-        <span class="brand-mark" aria-hidden="true"></span>
-        Аудит отчётности
-      </a>
+      <div class="brand">
+        <svg viewBox="0 0 28 32" width="28" height="32" aria-hidden="true">
+          <path d="M17 2H5a3 3 0 0 0-3 3v22a3 3 0 0 0 3 3h18a3 3 0 0 0 3-3V11zM17 2v7a2 2 0 0 0 2 2h7M8 11h4m-4 5h4m0 7 3 3 6-7"/>
+        </svg>
+        <span>Аудит отчётности</span>
+      </div>
+      <span id="local-mode" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+        Локальная проверка
+      </span>
       <button id="switch-view" class="view-switch" type="button" aria-controls="setup results" hidden></button>
     </div>
   </header>
   <main class="shell">
-    <section id="setup" class="intake-layout" aria-labelledby="setup-title">
-      <header class="view-heading intake-heading">
-        <h1 id="setup-title" tabindex="-1">Проверка комплекта</h1>
-        <p>Проверка сумм, дат и первичных документов на этом компьютере.</p>
-        <div role="status"><p id="link-notice" class="link-notice" hidden></p></div>
+    <section id="setup" aria-labelledby="setup-title">
+      <header class="intake-heading">
+        <h1 id="setup-title" tabindex="-1">Проверка отчётности</h1>
+        <p>Загрузите документы одного комплекта.</p>
       </header>
-      <div class="intake-desk">
-        <section class="panel upload-panel" aria-labelledby="own-title">
-          <div class="panel-heading">
-            <h2 id="own-title">Свои документы</h2>
-            <span id="upload-count" class="file-count" role="status">Выбрано 0 из 4</span>
+      <div role="status"><p id="link-notice" class="link-notice" hidden></p></div>
+      <section id="status" class="status" aria-label="Статус проверки" hidden>
+        <div role="status" aria-atomic="true">
+          <p id="status-text" tabindex="-1"></p>
+          <p id="status-detail" class="hint"></p>
+        </div>
+        <button id="retry" class="secondary" type="button" hidden>Повторить проверку</button>
+        <button id="show-history" class="secondary" type="button" hidden>Показать историю</button>
+      </section>
+      <form id="upload" class="panel" enctype="multipart/form-data">
+        <div id="drop-zone">
+          <svg class="papers" viewBox="0 0 202 118" width="180" height="105" aria-hidden="true">
+            <g stroke-width="2.7" fill="#fbfffd">
+              <g transform="translate(6 35) rotate(-15)">
+                <path d="M8 0h41l13 15v55a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8Z"/>
+                <path d="M49 1v10q0 4 4 4h8" fill="#c5ede2"/>
+                <path d="M13 22h34M13 34h34M13 46h34M13 58h25" stroke="#75b9a7" stroke-width="2.4"/>
+              </g>
+              <g transform="translate(136 16) rotate(15)">
+                <path d="M8 0h39l15 15v63a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8Z"/>
+                <path d="M47 1v10q0 4 4 4h10" fill="#c5ede2"/>
+                <path d="M13 24h34M13 36h34M13 48h34M13 60h25" stroke="#75b9a7" stroke-width="2.4"/>
+              </g>
+              <path d="M71 4h51l19 21v67a9 9 0 0 1-9 9H71a9 9 0 0 1-9-9V13a9 9 0 0 1 9-9Z"/>
+              <path d="M122 5v16q0 4 4 4h14" fill="#c5ede2"/>
+              <path d="M79 30h29M79 45h45M79 60h45M79 75h29" stroke="#168774" stroke-width="2.4"/>
+            </g>
+            <circle cx="131" cy="94" r="22" fill="#006b58" stroke="none"/>
+            <path d="M131 104V84m-8 8 8-8 8 8" stroke="white" stroke-width="2.7"/>
+          </svg>
+          <h2>Перетащите файлы сюда</h2>
+          <input id="bulk-files" type="file" accept=".docx,.xlsx,.pdf" multiple hidden>
+          <button type="button" id="pick-set" class="primary" aria-describedby="bulk-hint">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span id="pick-label">Выбрать файлы</span>
+          </button>
+          <p id="bulk-hint" class="hint">До 12 МиБ на файл, до 20 страниц в PDF</p>
+        </div>
+        <section id="selection" aria-labelledby="files-title" hidden>
+          <div class="selection-top">
+            <h2 id="files-title">Выбранные файлы</h2>
+            <button type="button" id="clear-set" class="plain">Убрать все файлы</button>
           </div>
-          <form id="upload" enctype="multipart/form-data">
-            <div class="fields">
-              <label class="file">
-                <span class="doc-icon format-word" aria-hidden="true"></span>
-                <span class="file-info">
-                  <span id="application-label" class="file-role">Заявка</span>
-                  <span class="file-name" hidden></span>
-                </span>
-                <span class="file-format" id="application-format">DOCX</span>
-                <span class="file-action" aria-hidden="true">Выбрать</span>
-                <input name="application" type="file" accept=".docx" aria-labelledby="application-label" aria-describedby="application-format" required>
-              </label>
-              <label class="file">
-                <span class="doc-icon format-word" aria-hidden="true"></span>
-                <span class="file-info">
-                  <span id="specification-label" class="file-role">Техническое задание</span>
-                  <span class="file-name" hidden></span>
-                </span>
-                <span class="file-format" id="specification-format">DOCX</span>
-                <span class="file-action" aria-hidden="true">Выбрать</span>
-                <input name="specification" type="file" accept=".docx" aria-labelledby="specification-label" aria-describedby="specification-format" required>
-              </label>
-              <label class="file">
-                <span class="doc-icon format-excel" aria-hidden="true"></span>
-                <span class="file-info">
-                  <span id="budget-label" class="file-role">Калькуляция</span>
-                  <span class="file-name" hidden></span>
-                </span>
-                <span class="file-format" id="budget-format">XLSX</span>
-                <span class="file-action" aria-hidden="true">Выбрать</span>
-                <input name="budget" type="file" accept=".xlsx" aria-labelledby="budget-label" aria-describedby="budget-format" required>
-              </label>
-              <label class="file">
-                <span class="doc-icon format-pdf" aria-hidden="true"></span>
-                <span class="file-info">
-                  <span id="report-label" class="file-role">Итоговый отчёт</span>
-                  <span class="file-name" hidden></span>
-                </span>
-                <span class="file-format" id="report-format">PDF</span>
-                <span class="file-action" aria-hidden="true">Выбрать</span>
-                <input name="report" type="file" accept=".pdf" aria-labelledby="report-label" aria-describedby="report-format" required>
-              </label>
-            </div>
-            <details class="upload-options">
-              <summary>Первичные документы <span id="primary-count" class="hint">необязательно</span></summary>
-              <div class="fields">
-                <label class="file">
-                  <span class="doc-icon format-pdf" aria-hidden="true"></span>
-                  <span class="file-info"><span id="act-label" class="file-role">Акт</span><span class="file-name" hidden></span></span>
-                  <span class="file-format">PDF</span><span class="file-action" aria-hidden="true">Выбрать</span>
-                  <input name="act" type="file" accept=".pdf" aria-labelledby="act-label">
-                </label>
-                <label class="file">
-                  <span class="doc-icon format-pdf" aria-hidden="true"></span>
-                  <span class="file-info"><span id="invoice-label" class="file-role">Счёт</span><span class="file-name" hidden></span></span>
-                  <span class="file-format">PDF</span><span class="file-action" aria-hidden="true">Выбрать</span>
-                  <input name="invoice" type="file" accept=".pdf" aria-labelledby="invoice-label">
-                </label>
-                <label class="file">
-                  <span class="doc-icon format-pdf" aria-hidden="true"></span>
-                  <span class="file-info"><span id="upd-label" class="file-role">УПД</span><span class="file-name" hidden></span></span>
-                  <span class="file-format">PDF</span><span class="file-action" aria-hidden="true">Выбрать</span>
-                  <input name="upd" type="file" accept=".pdf" aria-labelledby="upd-label">
-                </label>
-                <label class="file">
-                  <span class="doc-icon format-pdf" aria-hidden="true"></span>
-                  <span class="file-info"><span id="payment-label" class="file-role">Платёжное поручение</span><span class="file-name" hidden></span></span>
-                  <span class="file-format">PDF</span><span class="file-action" aria-hidden="true">Выбрать</span>
-                  <input name="payment" type="file" accept=".pdf" aria-labelledby="payment-label">
-                </label>
-              </div>
-              <button id="clear-primary" class="secondary" type="button" hidden>Убрать первичные документы</button>
-            </details>
-            <details id="advanced" class="upload-options" hidden>
-              <summary>Настройки проверки</summary>
-              <div class="settings">
-                <label id="use-local-ocr" hidden><input name="ocr" type="checkbox" value="local"> Использовать настроенный локальный HTTP OCR для сканов</label>
-                <label id="use-qwen" hidden><input name="mode" type="checkbox" value="qwen"> Использовать Qwen для четырёх основных документов</label>
-              </div>
-            </details>
-            <div class="form-actions">
-              <p class="hint">Файл до 12 МиБ, PDF до 20 страниц.</p>
-              <button type="submit" class="primary">Проверить комплект</button>
-            </div>
-          </form>
+          <ul id="file-list"></ul>
         </section>
-        <section id="status" class="status" aria-label="Статус проверки" hidden>
-          <div role="status" aria-atomic="true">
-            <p id="status-text" tabindex="-1"></p>
-            <p id="status-detail" class="hint"></p>
+        <section class="checklist" aria-labelledby="upload-count">
+          <h2 id="upload-count">Обязательные документы (0 из 4)</h2>
+          <ul id="requirements"></ul>
+          <p class="hint">По желанию добавьте акт, счёт, УПД или платёжное поручение в PDF.</p>
+        </section>
+        <details id="advanced" hidden>
+          <summary>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 4 .5-2h4l.5 2 2.2 1.3 2-.6 2 3.5-1.6 1.5v4.6l1.6 1.5-2 3.5-2-.6-2.2 1.3-.5 2h-4l-.5-2-2.2-1.3-2 .6-2-3.5 1.6-1.5V9.7L3.3 8.2l2-3.5 2 .6Z"/><circle cx="12" cy="12" r="3.2"/></svg>
+            Настройки проверки <span id="active-mode"></span>
+          </summary>
+          <div class="settings">
+            <div id="use-local-ocr" hidden>
+              <label><input name="ocr" type="checkbox" value="local" aria-describedby="ocr-note"> Распознавать сканы через локальный сервис OCR по HTTP</label>
+              <p id="ocr-note" class="hint">По умолчанию сканы читает Tesseract. С этой настройкой аудитор отправит локальному сервису изображения страниц в формате PNG. Если ответ нельзя использовать, аудитор запустит Tesseract.</p>
+            </div>
+            <div id="use-qwen" hidden>
+              <label><input name="mode" type="checkbox" value="qwen" aria-describedby="qwen-note form-conflict"> Добавить смысловую сверку Qwen</label>
+              <p id="qwen-note" class="hint">Qwen сравнит требования с описанием работ. Когда вы нажмёте «Проверить документы», аудитор может отправить на настроенный сервер модели имена файлов, реквизиты и текст четырёх обязательных документов. В тексте могут быть суммы. Аудитор пересчитывает их локально. Сканы читает Tesseract. Первичные документы доступны только без Qwen.</p>
+            </div>
           </div>
-          <button id="retry" class="secondary" type="button" hidden>Повторить проверку</button>
-        </section>
-        <section class="example-strip" aria-labelledby="example-title">
-          <h2 id="example-title">Демо со сканом и пересчётом</h2>
-          <form id="example">
-            <fieldset class="example-options">
-              <legend class="visually-hidden">Вариант примера</legend>
-              <label>
-                <input type="radio" name="example" value="sample" checked>
-                <span>С расхождениями</span>
-              </label>
-              <label>
-                <input type="radio" name="example" value="corrected">
-                <span>Исправленный</span>
-              </label>
-            </fieldset>
-            <button type="submit" class="secondary">Проверить пример</button>
-          </form>
-        </section>
-        <section id="date-examples" class="example-strip" aria-labelledby="date-example-title" hidden>
-          <h2 id="date-example-title">Дата фото · локальные правила</h2>
-          <form id="date-example">
-            <fieldset class="example-options">
-              <legend class="visually-hidden">Вариант проверки даты</legend>
-              <label hidden><input type="radio" name="example" value="05"><span>№05 · 09.06.2026</span></label>
-              <label hidden><input type="radio" name="example" value="06"><span>№06 · 11.06.2026</span></label>
-            </fieldset>
-            <button type="submit" class="secondary">Проверить дату</button>
-          </form>
-        </section>
-      </div>
+        </details>
+        <p id="form-conflict" role="alert" hidden></p>
+        <button type="button" id="show-examples" class="plain" aria-haspopup="dialog">
+          Попробовать на примере
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+        </button>
+        <div id="upload-actions" hidden>
+          <p id="selection-status" role="status"></p>
+          <button type="submit" id="check-files" class="primary" aria-describedby="selection-status form-conflict" disabled>Проверить документы</button>
+        </div>
+      </form>
+      <details id="history" class="history panel" hidden>
+        <summary>Проверки в этой вкладке <span id="history-count"></span></summary>
+        <ul id="history-list"></ul>
+      </details>
+      <dialog id="examples" aria-labelledby="example-title">
+        <header class="dialog-header">
+          <h2 id="example-title">Выберите пример</h2>
+          <button type="button" id="close-examples" class="icon-button" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button>
+        </header>
+        <form id="example">
+          <fieldset>
+            <legend class="visually-hidden">Примеры проверки</legend>
+            <label><input type="radio" name="example" value="sample" checked><span>С расхождениями<small>Суммы не сходятся, в отчёте нет приложения.</small></span></label>
+            <label><input type="radio" name="example" value="corrected"><span>Исправленный<small>Суммы совпадают, приложение на месте.</small></span></label>
+            <label hidden><input type="radio" name="example" value="05"><span>№ 05. Фото до начала работ<small>9 июня 2026 года, за день до начала работ.</small></span></label>
+            <label hidden><input type="radio" name="example" value="06"><span>№ 06. Фото в срок<small>11 июня 2026 года, в период работ.</small></span></label>
+          </fieldset>
+          <details id="example-settings" hidden>
+            <summary>Настройки примера</summary>
+            <label><input name="mode" type="checkbox" value="qwen" aria-describedby="example-qwen-note"> Использовать Qwen</label>
+            <p id="example-qwen-note" class="hint" role="status" hidden>Когда вы нажмёте «Проверить пример», аудитор может отправить на настроенный сервер Qwen имена файлов, реквизиты и фрагменты текста из примера. В тексте могут встречаться суммы. Аудитор пересчитывает их локально.</p>
+          </details>
+          <button type="submit" class="primary">Проверить пример</button>
+        </form>
+      </dialog>
+      <template id="required-item">
+        <li>
+          <svg viewBox="0 0 24 26" aria-hidden="true"><path d="M14 2H5a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9zm0 0v5a2 2 0 0 0 2 2h5"/><path class="tick" d="m8 16 3 3 5-6"/></svg>
+          <span class="doc-name"></span><span class="doc-format"></span><span class="visually-hidden"></span>
+        </li>
+      </template>
+      <template id="file-row">
+        <li>
+          <div class="file-info"><span class="file-name"></span><span class="file-format"></span></div>
+          <select><option value="">Выберите тип</option></select>
+          <button type="button" class="icon-button" title="Убрать файл">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3m-9 0 1 14h10l1-14m-8 4v6m4-6v6"/></svg>
+          </button>
+          <p class="file-error" hidden></p>
+        </li>
+      </template>
     </section>
     <section id="results" aria-labelledby="result-title" hidden>
       <header class="view-heading result-heading">
         <h1 id="result-title" tabindex="-1">Результат проверки</h1>
         <p id="result-source"></p>
         <p id="result-summary"></p>
+        <p id="partial-note" class="partial-note" role="status" hidden></p>
+        <div class="result-actions">
+          <a id="download-result" class="secondary" download>Скачать JSON</a>
+          <button id="release-result" class="secondary" type="button">Удалить проверку</button>
+          <button id="partial-retry" class="secondary" type="button" hidden>Повторить проверку</button>
+        </div>
+        <p id="result-action-error" class="hint" role="status" hidden></p>
       </header>
       <div class="work-grid">
         <div id="findings" class="findings"></div>
         <aside class="panel details-panel" aria-labelledby="details-title">
           <h2 id="details-title">Материалы проверки</h2>
           <details open>
-            <summary>Проверенные документы</summary>
+            <summary>Документы</summary>
             <div id="documents" class="detail-body"></div>
           </details>
           <details>
-            <summary>Сопоставление требований и работ</summary>
+            <summary>Требования и работы в отчёте</summary>
             <div id="comparisons" class="detail-body"></div>
           </details>
           <details>
-            <summary>Проверка сумм</summary>
+            <summary>Суммы</summary>
             <div id="calculations" class="detail-body"></div>
           </details>
           <details id="unreviewed-section" hidden>
-            <summary>Фрагменты вне автоматической проверки</summary>
+            <summary>Фрагменты с неполной сверкой</summary>
             <div id="unreviewed" class="detail-body"></div>
           </details>
           <p id="execution" class="hint execution"></p>
