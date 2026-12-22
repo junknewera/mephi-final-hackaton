@@ -61,7 +61,82 @@ def compare(verdict, source_quote, quote=None):
     return "compare", {"items": [item]}
 
 
+def xlsx_documents():
+    docs = documents("Проверить уплотнение.")
+    docs["application"] = Document(
+        "application",
+        "request.docx",
+        [Fragment("application:1", "Абзац 1", "Общие положения:")],
+    )
+    for role in ("budget", "report"):
+        price = Fragment(f"{role}:1:B1", "B1", "150", number="150")
+        total = Fragment(f"{role}:2:B2", "B2", "=B1", formula="=B1")
+        rows = [
+            Fragment(f"{role}:1", "Строка 1", "Стоимость 150", cells=[price]),
+            Fragment(f"{role}:2", "Строка 2", "Итого =B1", cells=[total]),
+        ]
+        docs[role] = Document(role, f"{role}.xlsx", rows)
+    return docs
+
+
 class HybridTests(unittest.TestCase):
+    def test_numeric_report_rows_do_not_block_semantic_completion(self):
+        docs = xlsx_documents()
+        baseline = run_rules(docs)["coverage"]
+        items = [
+            {"source": "application:1", "verdict": "context"},
+            {"source": "specification:1", "verdict": "manual"},
+        ]
+        result = self.run_script(docs, ("compare", {"items": items}), ("finish", {}))
+        coverage = result["coverage"]
+        self.assertEqual(
+            coverage["semantic"],
+            {
+                "required": 2,
+                "processed": 2,
+                "reviewed": 1,
+                "manual": 1,
+                "unreviewed": [],
+            },
+        )
+        self.assertEqual(result["execution"]["status"], "complete")
+        for key in ("required", "reviewed", "unreviewed"):
+            self.assertEqual(coverage[key], baseline[key])
+
+    def test_xlsx_report_is_evidence_only_and_still_requires_read_and_search(self):
+        docs = xlsx_documents()
+        tools = SemanticAuditTools(docs, run_rules(docs))
+        for role in ("application", "specification", "budget"):
+            tools.call("read_document", {"document": role})
+        search = {"document": "report", "queries": ["итого"]}
+        with self.assertRaisesRegex(ValueError, "прочитай"):
+            tools.call("search_document", search)
+        tools.call("read_document", {"document": "report"})
+        with self.assertRaisesRegex(ValueError, "поиск"):
+            tools.call("finish", {})
+        tools.call("search_document", search)
+        result = tools.call(
+            "compare",
+            {
+                "items": [
+                    {"source": "report:1", "verdict": "manual"},
+                    {"source": "report:2", "verdict": "manual"},
+                    {
+                        "source": "specification:1",
+                        "verdict": "missing",
+                        "evidence": ["report:1"],
+                    },
+                ]
+            },
+        )
+        self.assertEqual(
+            [item["field"] for item in result["rejected"]], ["source", "source"]
+        )
+        self.assertEqual(result["recorded"], 1)
+        self.assertEqual(result["remaining"], ["application:1"])
+        with self.assertRaisesRegex(ValueError, "application:1"):
+            tools.call("finish", {})
+
     def test_compare_accepts_omitted_evidence_and_rejects_bad_items_individually(self):
         requirement = "Приложить паспорт калибровки датчика."
         docs = documents(requirement)

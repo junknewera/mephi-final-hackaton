@@ -4,8 +4,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from unittest.mock import Mock, patch
 
-from auditor.documents import command, load_document
+from auditor.documents import DocumentError, command, load_document
 from auditor.page_ocr import OCRSession, local_address
 from auditor.web import DEMO_ROOT, EXAMPLE_NAMES, EXAMPLES
 
@@ -20,7 +21,9 @@ def stream(data, attrs=b""):
     )
 
 
-def mixed_pdf(variant="sample", page_two=b"Native text on page two."):
+def mixed_pdf(
+    variant="sample", page_two=b"Native text on page two.", page_one=b"Page 1"
+):
     with TemporaryDirectory() as workdir:
         prefix = str(Path(workdir) / "image")
         report = EXAMPLES / variant / EXAMPLE_NAMES["report"]
@@ -34,7 +37,9 @@ def mixed_pdf(variant="sample", page_two=b"Native text on page two."):
         b"<< " + pages + b" /Resources << /Font << /F1 6 0 R >> "
         b"/XObject << /Scan 5 0 R >> >> /Contents 4 0 R >>",
         stream(
-            b"q 744 0 0 526 0 50 cm /Scan Do Q\nBT /F1 16 Tf 30 25 Td (Page 1) Tj ET"
+            b"q 744 0 0 526 0 50 cm /Scan Do Q\nBT /F1 16 Tf 30 25 Td ("
+            + page_one
+            + b") Tj ET"
         ),
         stream(
             jpeg,
@@ -112,6 +117,64 @@ def pdf_bytes(objects):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_only_archive_skips_ocr_for_pages_with_text_and_marks_rasters(self):
+        data = demo_with_long_footer()
+        engine = Mock()
+        engine.recognize.return_value = "Содержимое скана"
+        doc = load_document("report", "mixed.pdf", data, page_ocr=engine, archive=True)
+        engine.recognize.assert_not_called()
+        self.assertIn("11.06.2026", doc.fragments[0].text)
+        self.assertEqual(doc.scans, {})
+        self.assertEqual(doc.ocr_sources, {})
+        self.assertEqual(doc.raster_pages, {1})
+        self.assertEqual(doc.public()["unverified_raster_pages"], [1])
+
+        ordinary = load_document("report", "mixed.pdf", data, page_ocr=engine)
+        engine.recognize.assert_called_once()
+        self.assertEqual(ordinary.unverified_raster_pages, set())
+        self.assertEqual(ordinary.ocr_sources, {1: "local_http"})
+
+    def test_archive_reads_scan_even_with_only_page_number(self):
+        engine = Mock()
+        engine.recognize.return_value = "1\n\nТекст скана"
+        doc = load_document(
+            "financial",
+            "scan.pdf",
+            mixed_pdf(page_one=b"1"),
+            page_ocr=engine,
+            archive=True,
+        )
+        self.assertEqual(doc.ocr_sources, {1: "local_http"})
+        self.assertEqual(
+            [(part.text, part.ocr) for part in doc.fragments if part.page == 1],
+            [("1", False), ("Текст скана", True)],
+        )
+
+    def test_archive_flag_cannot_skip_ocr_for_ordinary_roles(self):
+        data = mixed_pdf(page_one=b"Native layer")
+        engine = Mock()
+        engine.recognize.return_value = "Содержимое скана"
+        doc = load_document("budget", "mixed.pdf", data, page_ocr=engine, archive=True)
+        engine.recognize.assert_called_once()
+        self.assertEqual(doc.ocr_sources, {1: "local_http"})
+
+    def test_scan_bytes_are_bounded_before_ocr(self):
+        engine = Mock()
+        with (
+            patch("auditor.documents.MAX_SCAN_BYTES", 1),
+            self.assertRaisesRegex(DocumentError, "изображений"),
+        ):
+            load_document("report", "mixed.pdf", mixed_pdf(), page_ocr=engine)
+        engine.recognize.assert_not_called()
+
+    def test_pdf_processing_has_a_shared_deadline(self):
+        data = mixed_pdf()
+        with (
+            patch("auditor.documents.monotonic", side_effect=[0, 0, 1000]),
+            self.assertRaisesRegex(DocumentError, "врем"),
+        ):
+            load_document("report", "slow.pdf", data, archive=True)
+
     def test_scanned_body_with_native_footer_runs_ocr(self):
         data = mixed_pdf()
         with TemporaryDirectory() as workdir:
@@ -162,7 +225,7 @@ class DocumentTests(unittest.TestCase):
                 requests.append((self.path, None, b""))
                 self.send_error(404)
 
-            def log_message(self, *_):
+            def log_message(self, format, *args):
                 pass
 
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:

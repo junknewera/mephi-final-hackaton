@@ -138,7 +138,17 @@ function jobPath() {
   return `/api/jobs/${encodeURIComponent(jobId)}`;
 }
 
+function discardResult() {
+  results.hidden = true;
+  switchView.hidden = true;
+  switchView.textContent = "";
+  fragments.clear();
+  documents.clear();
+  for (const link of document.querySelectorAll("#results a[download], #download")) link.removeAttribute("href");
+}
+
 function expireLink() {
+  discardResult();
   if (tabJobs.delete(jobId)) updateHistory();
   jobId = null;
   jobMode = null;
@@ -160,11 +170,33 @@ function showResult(visible) {
   window.scrollTo(0, 0);
 }
 
+const qwenStages = new Map([
+  ["classification", "Qwen выделяет требования"],
+  ["compare", "Qwen сопоставляет требования с отчётом"],
+  ["verification", "Qwen сверяет вывод с текстом отчёта"],
+  ["plan", "Qwen составляет вопросы по требованию"],
+  ["checklist", "Qwen ищет ответы в отчёте"],
+  ["reverse", "Qwen сопоставляет работы с требованиями"],
+]);
+
+function showProgress(job) {
+  const { stage, step, total, remaining } = job.progress ?? {};
+  const details = [];
+  if (Number.isSafeInteger(total) && total > 0 &&
+      Number.isSafeInteger(remaining) && remaining >= 0 && remaining <= total) {
+    details.push(`Разобрано фрагментов заявки и ТЗ - ${total - remaining} из ${total}`);
+  }
+  if (Number.isSafeInteger(step) && step > 0) details.push(`Запрос № ${step}`);
+  status(qwenStages.get(stage) || job.phase, details.join(". "), job.status);
+}
+
 async function poll(job) {
+  // A rejected retry never reaches poll. Once the server accepts it, the old
+  // result and its download URLs are no longer available for this job ID.
+  if (["queued", "running", "failed"].includes(job.status)) discardResult();
   let interruptions = 0;
   while (job.status === "queued" || job.status === "running") {
-    const { step, max_steps: limit, tool_calls: calls } = job.progress;
-    status(job.phase, step ? `Шаг ${step} из ${limit}. Запросов от Qwen к аудитору - ${calls}` : "", job.status);
+    showProgress(job);
     await new Promise((resolve) => setTimeout(resolve, 1300));
     try {
       job = await request(jobPath());
@@ -178,8 +210,11 @@ async function poll(job) {
     let badFile;
     if (uploadJob === jobId) {
       for (const entry of selectedFiles) {
-        const type = fileTypes.find((item) => item.key === entry.select.value);
-        const prefix = type.label + " «" + entry.file.name.slice(0, 230) + "». ";
+        const type = typesByKey.get(entry.select.value);
+        const name = Array.from(entry.file.name);
+        const suffix = entry.file.name.slice(entry.file.name.lastIndexOf("."));
+        const displayName = name.length > 230 ? name.slice(0, 230 - suffix.length).join("") + suffix : entry.file.name;
+        const prefix = typeLabel(type) + " «" + displayName + "». ";
         if (job.error.startsWith(prefix)) {
           entry.error = job.error.slice(prefix.length) + " Уберите файл и добавьте исправленный.";
           badFile = entry.file;
@@ -232,10 +267,7 @@ function prepareJob(id) {
   updateJobUrl(id);
   failedJob = false;
   linkNotice.hidden = true;
-  results.hidden = true;
-  switchView.hidden = true;
-  fragments.clear();
-  documents.clear();
+  discardResult();
 }
 
 function openJob(id) {
@@ -249,7 +281,9 @@ function openJob(id) {
 function start(body, ownFiles) {
   if (busy) return;
   prepareJob(null);
-  jobMode = body.get("mode") === "qwen" ? "qwen" : body.has("ocr") ? "ocr" : "rules";
+  const pair = (ownFiles ? upload : example).querySelector(".pair-mode input");
+  if (body.get("mode") === "qwen" && pair?.checked) body.set("mode", "pairs");
+  jobMode = ["qwen", "pairs"].includes(body.get("mode")) ? "qwen" : body.has("ocr") ? "ocr" : "rules";
   status("Запускаем проверку", "", "queued");
   $("#status-text").focus();
   track(async () => {
@@ -272,59 +306,68 @@ let nextFileId = 0;
 let uploadJob = null;
 
 const fileTypes = [
-  { key: "application", label: "Заявка", ext: "docx" },
-  { key: "specification", label: "Техническое задание", ext: "docx", aliases: ["тз", "техзадание", "тех задание"] },
-  { key: "budget", label: "Калькуляция", ext: "xlsx", aliases: ["смета"] },
-  { key: "report", label: "Итоговый отчёт", ext: "pdf", aliases: ["отчет"] },
-  { key: "act", label: "Акт", ext: "pdf", optional: true },
-  { key: "invoice", label: "Счёт", ext: "pdf", optional: true },
-  { key: "upd", label: "УПД", ext: "pdf", optional: true },
-  { key: "payment", label: "Платёжное поручение", ext: "pdf", aliases: ["платежка"], optional: true },
+  { key: "application", label: "Заявка" },
+  { key: "specification", label: "Техническое задание", aliases: ["тз", "техзадание", "тех задание"] },
+  { key: "budget", label: "Калькуляция", aliases: ["смета"] },
+  { key: "contract", label: "Договор", aliases: ["контракт"] },
+  { key: "financial", label: "Финансовый отчёт",
+    aliases: ["фин отчет", "фин отч", "финотчет", "отчет финансовый", "отчет о расходах", "финансовыйотчет"] },
+  { key: "report", label: "Итоговый отчёт", archiveLabel: "Содержательный отчёт",
+    aliases: ["содерж отчет", "сод отчет", "сод отч", "содерж отч", "отчет содержательный", "содержательныйотчет"] },
+  { key: "act", label: "Акт", optional: true },
+  { key: "invoice", label: "Счёт", optional: true },
+  { key: "upd", label: "УПД", optional: true },
+  { key: "payment", label: "Платёжное поручение", aliases: ["платежка"], optional: true },
 ];
-const requiredTypes = fileTypes.filter((type) => !type.optional);
-for (const type of requiredTypes) {
-  const item = $("#required-item").content.firstElementChild.cloneNode(true);
-  item.dataset.type = type.key;
-  item.querySelector(".doc-name").textContent = type.label;
-  item.querySelector(".doc-format").textContent = type.ext.toUpperCase();
-  $("#requirements").append(item);
+const typesByKey = new Map(fileTypes.map((type) => [type.key, type]));
+const packages = {
+  standard: ["application", "specification", "budget", "report"],
+  archive: ["contract", "financial", "report"],
+};
+const packagePicker = upload.elements.package;
+let canAutoSelect = true;
+const maxFile = 20 * 1024 ** 2;
+const maxUpload = 96 * 1024 ** 2;
+
+function typeLabel(type) {
+  return packagePicker.value === "archive" && type.archiveLabel ? type.archiveLabel : type.label;
 }
 
 function normalizeName(name) {
-  return name.normalize("NFC").toLowerCase().replaceAll("ё", "е").replace(/[^a-zа-я]+/g, " ").trim();
+  return name.normalize("NFC").replace(/([a-zа-яё])([A-ZА-ЯЁ])/g, "$1 $2")
+    .toLowerCase().replaceAll("ё", "е").replace(/[^a-zа-я]+/g, " ").trim();
 }
 
-function matchType(name, compatible) {
-  const stem = normalizeName(name.slice(0, name.lastIndexOf(".")));
-  const matches = compatible.filter((type) =>
-    [type.key, type.label, ...(type.aliases || [])].some((alias) =>
-      (" " + stem + " ").includes(" " + normalizeName(alias) + " ")));
-  if (matches.length === 1) return matches[0].key;
-  return compatible.length === 1 ? compatible[0].key : "";
+function matchType(name) {
+  const stem = " " + normalizeName(name.slice(0, name.lastIndexOf("."))) + " ";
+  const matches = fileTypes.filter((type) =>
+    [type.key !== "report" && type.key, type.label, type.archiveLabel, ...(type.aliases || [])].some((alias) =>
+      alias && stem.includes(" " + normalizeName(alias) + " ")));
+  if (matches.length) return matches.length === 1 ? matches[0].key : "";
+  return stem.includes(" отчет ") || stem.includes(" report ") ? "report" : "";
 }
 
 function addFile(file, folder = false) {
-  const ext = file.name.slice(file.name.lastIndexOf(".") + 1).toLowerCase();
-  const compatible = file.name.includes(".") ? fileTypes.filter((type) => type.ext === ext) : [];
+  const ext = /^.+\.(pdf|docx|xlsx)$/i.exec(file.name)?.[1];
   let error = "";
   if (folder) error = "Откройте папку и добавьте файлы из неё.";
-  else if (!compatible.length) error = "Нужен DOCX, XLSX или PDF. Уберите этот файл и добавьте документ в подходящем формате.";
+  else if (!ext) error = "Нужен DOCX, XLSX или PDF. Уберите этот файл и добавьте документ в подходящем формате.";
   else if (!file.size) error = "Файл пуст. Уберите его и добавьте копию с данными.";
-  else if (file.size > 12 * 1024 * 1024) error = "Размер больше 12 МиБ. Уберите файл и добавьте копию меньшего размера.";
+  else if (file.size > maxFile) error = "Размер больше 20 МиБ. Уберите файл и добавьте копию меньшего размера.";
 
   const row = $("#file-row").content.firstElementChild.cloneNode(true);
   const title = row.querySelector(".file-name");
   title.textContent = file.name;
   title.title = file.name;
-  row.querySelector(".file-format").textContent = folder ? "Папка" : compatible.length ? ext.toUpperCase() : "Файл";
+  row.querySelector(".file-format").textContent = folder ? "Папка" : ext ? ext.toUpperCase() : "Файл";
   const select = row.querySelector("select");
   const hint = row.querySelector(".file-error");
   hint.id = "file-error-" + nextFileId++;
   select.setAttribute("aria-label", "Тип документа для «" + file.name + "»");
   select.setAttribute("aria-describedby", hint.id);
   select.hidden = Boolean(error);
-  for (const type of compatible) select.append(new Option(type.label, type.key));
-  select.value = error ? "" : matchType(file.name, compatible);
+  for (const type of fileTypes) select.append(new Option(typeLabel(type), type.key));
+  select.value = error ? "" : matchType(file.name);
   const entry = { file, row, select, hint, error };
   select.addEventListener("change", selectionChanged);
   const remove = row.querySelector("button");
@@ -350,19 +393,32 @@ function selectionChanged() {
 }
 
 function updateSelection() {
+  const archive = packagePicker.value === "archive";
+  const required = packages[packagePicker.value];
+  $("#archive-note").hidden = !archive;
+  if (archive) upload.elements.mode.checked = false;
+  upload.elements.mode.disabled = busy || archive;
+  $("#use-qwen").hidden = archive || !modelAvailable;
+  $("#advanced").hidden = $("#use-qwen").hidden && $("#use-local-ocr").hidden;
   const hasFiles = selectedFiles.length > 0;
   upload.classList.toggle("has-files", hasFiles);
   $("#selection").hidden = !hasFiles;
   $("#upload-actions").hidden = !hasFiles;
   $("#pick-label").textContent = hasFiles ? "Добавить файлы" : "Выбрать файлы";
   const counts = new Map();
-  for (const { select, error } of selectedFiles) {
+  let total = 0;
+  for (const { file, select, error } of selectedFiles) {
+    total += file.size;
     if (!error && select.value) counts.set(select.value, (counts.get(select.value) || 0) + 1);
   }
   let issues = 0;
   for (const { row, select, hint, error } of selectedFiles) {
+    select.querySelector('[value="report"]').text = typeLabel(typesByKey.get("report"));
+    const type = typesByKey.get(select.value);
     const duplicate = counts.get(select.value) > 1;
-    const message = error || (!select.value ? "Выберите тип документа." :
+    const other = archive ? "Заявка и ТЗ" : "Договор и отчёты";
+    const message = error || (!type ? "Выберите тип документа." :
+      !type.optional && !required.includes(type.key) ? `Выберите комплект «${other}» или измените тип документа.` :
       duplicate ? "Этот тип уже выбран. Измените тип или уберите лишний файл." : "");
     hint.textContent = message;
     hint.hidden = !message;
@@ -371,29 +427,39 @@ function updateSelection() {
     if (message) issues++;
   }
   const missing = [];
-  for (const type of requiredTypes) {
+  const requirements = $("#requirements");
+  requirements.replaceChildren();
+  for (const key of required) {
+    const type = typesByKey.get(key);
     const done = counts.get(type.key) === 1;
-    const item = $("#requirements [data-type=" + type.key + "]");
+    const item = $("#required-item").content.firstElementChild.cloneNode(true);
+    item.dataset.type = type.key;
+    item.querySelector(".doc-name").textContent = typeLabel(type);
     item.classList.toggle("complete", done);
     item.querySelector(".visually-hidden").textContent = !hasFiles ? "" : done ? "Добавлен" : "Нужно добавить или уточнить";
-    if (!done) missing.push(type.label);
+    requirements.append(item);
+    if (!done) missing.push(typeLabel(type));
   }
   const complete = !missing.length;
-  $("#requirements").hidden = complete;
+  requirements.hidden = complete;
   $("#upload-count").hidden = complete;
-  $("#upload-count").textContent = "Обязательные документы (" + (4 - missing.length) + " из 4)";
+  const count = `${required.length - missing.length} из ${required.length}`;
+  $("#upload-count").textContent = `Обязательные документы (${count})`;
   const conflicts = [];
   const qwen = upload.elements.mode.checked;
   if (qwen && fileTypes.some((type) => type.optional && counts.has(type.key))) {
     conflicts.push("Отключите Qwen в настройках или уберите первичные документы. С моделью можно проверить только четыре обязательных файла.");
   }
   if (qwen && upload.elements.ocr.checked) conflicts.push("Отключите Qwen или локальный сервис OCR. С Qwen сканы читает Tesseract.");
+  if (conflicts.length) $("#advanced").open = true;
+  if (total > maxUpload) conflicts.push("Общий размер файлов превышает 96 МиБ. Уберите лишние файлы или добавьте копии меньшего размера.");
   $("#form-conflict").textContent = conflicts.join(" ");
   $("#form-conflict").hidden = !conflicts.length;
-  if (conflicts.length) $("#advanced").open = true;
-  $("#selection-status").textContent = issues ? "Уточните данные в отмеченных строках." :
+  const detail = total > maxUpload ? "Уменьшите комплект до 96 МиБ." :
+    issues ? "Уточните данные в отмеченных строках." :
     missing.length ? "Осталось добавить - " + missing.join(", ") + "." :
-    conflicts.length ? "Проверьте настройки." : "Обязательные документы - 4 из 4";
+    conflicts.length ? "Проверьте настройки." : `Обязательные - ${count}`;
+  $("#selection-status").textContent = `Всего файлов - ${selectedFiles.length}. ${detail}`;
   submitFiles.disabled = busy || issues > 0 || missing.length > 0 || conflicts.length > 0;
   updateMode();
 }
@@ -407,6 +473,14 @@ function clearFiles() {
 function selectSet(files, folders = new Set()) {
   if (busy || !files.length) return;
   for (const file of files) addFile(file, folders.has(file));
+  if (canAutoSelect) {
+    canAutoSelect = false;
+    const keys = selectedFiles.map(({ select }) => select.value);
+    if (packages.archive.every((key) => keys.includes(key)) && new Set(keys).size === keys.length &&
+        keys.every((key) => packages.archive.includes(key) || typesByKey.get(key)?.optional)) {
+      packagePicker.value = "archive";
+    }
+  }
   selectionChanged();
 }
 
@@ -419,8 +493,16 @@ $("#clear-set").addEventListener("click", () => {
   clearFiles();
   $("#pick-set").focus();
 });
+// A click on the already selected radio still expresses a manual choice.
+for (const option of packagePicker) {
+  option.addEventListener("click", () => { canAutoSelect = false; });
+}
 upload.addEventListener("change", (event) => {
-  if (event.target.type === "checkbox") updateSelection();
+  if (event.target.name === "package" || event.target.type === "checkbox") {
+    canAutoSelect = false;
+    if (event.target.name === "package") selectionChanged();
+    else updateSelection();
+  }
 });
 for (const name of ["dragover", "drop"]) {
   document.addEventListener(name, (event) => {
@@ -447,6 +529,7 @@ upload.addEventListener("submit", (event) => {
   updateSelection();
   if (submitFiles.disabled) return;
   const body = new FormData(upload);
+  body.delete("package");
   if (!body.has("mode")) body.set("mode", "rules");
   for (const { file, select } of selectedFiles) body.set(select.value, file);
   start(body, true);
@@ -486,19 +569,35 @@ function updateMode() {
   $("#local-mode").hidden = qwen || ocr || busy || !results.hidden || examples.open || !statusPanel.hidden;
   $("#active-mode").textContent = qwen ? "Qwen" : ocr ? "Сервис OCR" : "";
 }
-request("/api/options").then(({ qwen, local_ocr, demo }) => {
+function addPairChoice(form, note) {
+  const box = element("label", undefined, "pair-mode");
+  const check = element("input");
+  check.type = "checkbox";
+  check.setAttribute("aria-describedby", note.id);
+  box.append(check, "Сравнить фрагменты отчёта (эксперимент)");
+  note.before(box);
+  const refresh = () => { box.hidden = !form.elements.mode.checked; };
+  form.addEventListener("change", refresh);
+  refresh();
+}
+request("/api/options").then(({ qwen, local_ocr, demo, pair_review }) => {
+  if (pair_review) {
+    addPairChoice(upload, $("#qwen-note"));
+    addPairChoice(example, $("#example-qwen-note"));
+  }
   modelAvailable = qwen;
-  $("#advanced").hidden = !qwen && !local_ocr;
-  $("#use-qwen").hidden = !qwen;
   $("#use-local-ocr").hidden = !local_ocr;
   for (const option of example.querySelectorAll("input[name=example]")) {
     if (["05", "06"].includes(option.value)) option.closest("label").hidden = !demo.includes(option.value);
   }
   updateExample();
+  updateSelection();
 }).catch(() => {});
 updateSelection();
 examples.addEventListener("close", updateMode);
-switchView.addEventListener("click", () => showResult(results.hidden));
+switchView.addEventListener("click", () => {
+  if (!switchView.hidden) showResult(results.hidden);
+});
 showHistory.addEventListener("click", () => {
   historyPanel.open = true;
   historyPanel.querySelector("summary").focus();
@@ -606,11 +705,9 @@ function evidenceLink(ref) {
   const name = sourceName(ref.doc);
   if (ref.part) {
     link.textContent = `${name} · ${ref.part.location}`;
-  } else if (name !== ref.doc.name) {
-    link.textContent = ref.label ? `${name} · ${ref.label}` : name;
-    link.setAttribute("aria-label", link.textContent);
   } else {
-    link.textContent = ref.label || name;
+    link.textContent = ref.label ? `${name} · ${ref.label}` : name;
+    if (name !== ref.doc.name || ref.label) link.setAttribute("aria-label", link.textContent);
   }
   link.href = `#source-${encodeURIComponent(ref.part?.id || ref.doc.id)}`;
   link.addEventListener("click", (event) => {
@@ -626,34 +723,48 @@ function sourceLinks(ids, scope) {
     const ref = fragments.get(id);
     if (ref) list.append(evidenceLink(ref));
   }
-  if (scope && documents.has(scope.document)) {
-    const range = scope.pages === 1 ? "страница 1" : `страницы с 1 по ${scope.pages}`;
-    list.append(evidenceLink({
-      doc: documents.get(scope.document),
-      label: `Поиск в отчёте, ${range}, фрагментов - ${scope.fragments}`,
-    }));
+  const doc = documents.get(scope?.document);
+  if (doc && Number.isInteger(scope.fragments) && scope.fragments >= 0) {
+    const total = scope.indexed ?? doc.fragments;
+    const limited = scope.fragments < total;
+    const range = !doc.pages || !scope.pages || limited ? ""
+      : scope.pages === 1 ? "страница 1, " : `страницы с 1 по ${scope.pages}, `;
+    const count = limited ? `${scope.fragments} из ${total}` : scope.fragments;
+    const label = `Поиск в отчёте, ${range}фрагментов - ${count}`;
+    list.append(evidenceLink({ doc, label }));
   }
   return list;
 }
 
-function openSource({ doc, part }) {
+function quotedText(tag, text, quote, className) {
+  const node = element(tag, text, className);
+  const start = typeof quote === "string" && quote.trim() ? text.indexOf(quote) : -1;
+  if (start >= 0) {
+    node.replaceChildren(text.slice(0, start), element("mark", quote), text.slice(start + quote.length));
+  }
+  return node;
+}
+
+function openSource({ doc, part, quote, label }) {
   const ocrSource = ocrLabels[doc.ocr_sources?.[part?.page]];
   $("#source-title").textContent = sourceName(doc);
   $("#source-location").textContent = part
     ? `${part.location}${part.ocr ? ` · ${ocrSource || "Tesseract (русский и английский)"}` : ""}`
-    : `${doc.role} · фрагментов - ${doc.fragments}${doc.pages ? ` · страниц - ${doc.pages}` : ""}`;
+    : label ? label + ". Открыт весь документ."
+      : `${doc.role} · фрагментов - ${doc.fragments}${doc.pages ? ` · страниц - ${doc.pages}` : ""}`;
   $("#download").href = `${jobPath()}/documents/${doc.id}`;
   const content = $("#source-body");
   content.replaceChildren();
   const shown = part ? [part] : doc.content;
   const scans = new Set();
   for (const item of shown) {
+    if (doc.ocr_pages.includes(item.page)) scans.add(item.page);
+    if (!part && doc.pages && item.cells?.length) continue;
     if (!part) content.append(element("p", item.location, "hint"));
-    if (item.text) content.append(element("blockquote", item.text, "quote"));
+    if (item.text && !item.cells?.length) content.append(quotedText("blockquote", item.text, quote, "quote"));
     for (const cell of item.cells || []) {
       content.append(element("p", `${cell.location} · ${cell.text}`, "hint"));
     }
-    if (doc.ocr_pages.includes(item.page)) scans.add(item.page);
   }
   for (const page of scans) {
     const details = element("details", undefined, "panel");
@@ -721,11 +832,177 @@ function findingsGroup(title, items, empty) {
   return section;
 }
 
+function renderRuleComparisons(comparisons) {
+  $("#comparisons").replaceChildren(...(comparisons.length ? comparisons.map((item) => {
+    const row = element("div", undefined, "detail-item");
+    row.append(element("h3", labels[item.verdict]), element("p", keepAmountsTogether(item.explanation)));
+    row.append(sourceLinks([item.source, ...item.evidence]));
+    return row;
+  }) : [element("p", "Для этих документов нет сравнений.", "detail-item")]));
+}
+
+function consistentCoverage(semantic, decisions, pending, complete) {
+  const expected = new Set(["application", "specification"].flatMap(role =>
+    documents.get(role)?.content.map(part => part.id) || []));
+  const manual = decisions.filter(item => item.verdict === "manual").length;
+  const covered = decisions.filter(item => item.verdict === "covered").length;
+  if (!Array.isArray(semantic?.unreviewed) || (complete && pending.length) ||
+      semantic.required !== expected.size || semantic.processed !== decisions.length ||
+      (semantic.manual !== undefined && semantic.manual !== manual) ||
+      (semantic.reviewed !== undefined && semantic.reviewed !== decisions.length - manual) ||
+      (semantic.covered !== undefined && semantic.covered !== covered)) return false;
+  // Every requirement must occur exactly once, either as a decision or as pending.
+  for (const item of decisions) if (!expected.delete(item.source)) return false;
+  for (const id of pending) if (!expected.delete(id)) return false;
+  return !expected.size;
+}
+
+function uniqueReferences(ids, available) {
+  return Array.isArray(ids) && new Set(ids).size === ids.length && ids.every(id => typeof id === "string" && available.has(id));
+}
+
+function reportProgress(execution) {
+  const parts = documents.get("report")?.content || [];
+  const total = parts.length;
+  const readable = new Set(parts.map(part => part.id));
+  // Native and older results do not carry page coverage.
+  if (!Object.hasOwn(execution, "report_coverage")) return { readable, total, unchecked: [] };
+  const { indexed, presented, read, checked, unread = [], unchecked = [] } = execution.report_coverage || {};
+  const gaps = new Set(Array.isArray(unchecked) ? unchecked.filter(id => readable.has(id)) : []);
+  if (readable.size !== total || indexed !== total || !uniqueReferences(unchecked, readable) ||
+      !uniqueReferences(unread, gaps) || checked !== total - unchecked.length || read !== total - unread.length ||
+      (presented !== undefined && (!Number.isSafeInteger(presented) || presented < read || presented > total))) {
+    return { invalid: true, unchecked: [...gaps] };
+  }
+  // The aggregate unchecked list can include pages already read for this requirement.
+  for (const id of unread) readable.delete(id);
+  return { readable, total, checked, unchecked };
+}
+
+function validPageLinks({ bindings, evidence }, sources, readable) {
+  if (evidence !== undefined && !uniqueReferences(evidence, readable)) return false;
+  if (bindings === undefined) return true;
+  if (!Array.isArray(bindings) || bindings.length !== sources.length) return false;
+  const expected = new Set(sources);
+  const cited = new Set();
+  for (const item of bindings) {
+    if (!expected.delete(item?.source) || !uniqueReferences(item.evidence, readable) ||
+        (item.verdict === "covered" && !item.evidence.length)) return false;
+    for (const id of item.evidence) cited.add(id);
+  }
+  return evidence === undefined || (evidence.length === cited.size && evidence.every(id => cited.has(id)));
+}
+
+// A partial batch lists only the accepted sources. An empty provisional list
+// alone cannot account for a gap in report coverage.
+function validPageComparison(event, sources, report, steps) {
+  const { provisional, remaining_pages: remaining, rejected, step } = event;
+  const accepted = event.status === "accepted" && (rejected === undefined || rejected === 0);
+  const partial = event.status === "partial" && Number.isSafeInteger(rejected) && rejected > 0;
+  if ((!accepted && !partial) || Object.hasOwn(event, "phase")) return false;
+  if (step !== undefined && (!Number.isSafeInteger(step) || step < 1 ||
+      (steps !== undefined && (!Number.isSafeInteger(steps) || step > steps)))) return false;
+  if (!report.unchecked.length && provisional === undefined && remaining === undefined) return true;
+  if (!Array.isArray(provisional) || (remaining !== undefined && remaining !== provisional.length)) return false;
+  if (report.unchecked.length && !provisional.length && remaining !== 0) return false;
+  const ids = provisional.map(item => item?.source);
+  return uniqueReferences(ids, new Set(sources)) && provisional.every(item => item.checked === undefined ||
+    (Number.isSafeInteger(item.checked) && item.checked >= 0 && item.checked < report.total));
+}
+
+function awaitingReport({ trace, steps }, report, decisions, pending) {
+  // Unchecked pages have no source ID. Require completion for each decision.
+  const gaps = report.invalid || report.unchecked.length;
+  const waiting = new Set(gaps ? decisions.filter(item => item.verdict !== "context").map(item => item.source) : []);
+  if (report.invalid) return waiting;
+  const requirements = new Set([...pending, ...decisions.map(item => item.source)]);
+  const brokenLinks = new Set();
+  for (const event of Array.isArray(trace) ? trace : []) {
+    const sources = Array.isArray(event?.sources) ? event.sources : [];
+    if (event?.action === "compare") {
+      const linked = uniqueReferences(sources, requirements) && validPageLinks(event, sources, report.readable);
+      if (linked && validPageComparison(event, sources, report, steps)) {
+        for (const id of sources) waiting.delete(id);
+      } else {
+        // A later page can finish a search, but cannot repair an earlier page's citations.
+        const affected = !linked && event.status !== "rejected" ? brokenLinks : waiting;
+        for (const id of sources) affected.add(id);
+        if (Array.isArray(event.bindings)) for (const item of event.bindings) affected.add(item?.source);
+      }
+      if (Array.isArray(event.provisional)) {
+        for (const item of event.provisional) waiting.add(item?.source);
+      }
+    } else if (event?.action === "read" && event.status === "next") {
+      for (const id of sources) waiting.add(id);
+    }
+  }
+  for (const item of decisions) {
+    if (brokenLinks.has(item.source) || (Array.isArray(item.evidence) && !uniqueReferences(item.evidence, report.readable))) {
+      waiting.add(item.source);
+    }
+  }
+  return waiting;
+}
+
+function reviewData(job) {
+  const { execution, comparisons, coverage } = job.result;
+  const qwen = execution.source === "qwen";
+  const rules = [];
+  const decisions = [];
+  let issue = "";
+  for (const item of comparisons) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      issue = "Некорректное сопоставление. Сверьте результат вручную.";
+    } else if (qwen && !Object.hasOwn(item, "code")) {
+      decisions.push(item);
+    } else if (typeof item.code === "string" && item.code && item.code === item.code.trim() &&
+        Array.isArray(item.evidence) && typeof item.explanation === "string" &&
+        !["source_quote", "evidence_quotes", "evidence_quote", "assessment"].some(key => Object.hasOwn(item, key))) {
+      rules.push(item);
+    } else {
+      issue = "Некорректный признак сравнения по правилам. Сверьте результат вручную.";
+    }
+  }
+  const semantic = coverage.semantic;
+  const pending = Array.isArray(semantic?.unreviewed) ? semantic.unreviewed : [];
+  const report = qwen ? reportProgress(execution) : { unchecked: [] };
+  const { unchecked } = report;
+  const unreviewed = new Set([...(coverage.unreviewed || []), ...pending, ...unchecked]);
+  const provisional = new Set();
+  let reportNote = "";
+  if (qwen) {
+    const complete = job.status === "done";
+    if (Object.hasOwn(execution, "status") && execution.status !== (complete ? "complete" : "partial")) {
+      issue ||= "Статусы задания и сверки Qwen не совпадают.";
+    }
+    if (!consistentCoverage(semantic, decisions, pending, complete)) {
+      issue ||= "Покрытие Qwen не совпадает со списком сопоставлений. Нужна ручная сверка.";
+    }
+    if (unchecked.length && !report.invalid) {
+      reportNote = `Сверено ${report.checked} из ${report.total} фрагментов отчёта.`;
+    }
+    const waiting = awaitingReport(execution, report, decisions, pending);
+    for (const item of decisions) {
+      if (waiting.has(item.source) || (complete && unchecked.length && item.verdict !== "context")) provisional.add(item.source);
+    }
+  }
+  const warning = report.invalid ? "Данные о проверке отчёта не согласуются с его фрагментами."
+    : "Сопоставление с отчётом предварительное.";
+  return {
+    rules, decisions, unreviewed, pending, unchecked, reportNote,
+    issue: issue || (report.invalid || provisional.size ? warning : ""),
+    matchIssue: item => issue || (provisional.has(item.source) ? warning : ""),
+  };
+}
+
 function render(job) {
-  const { findings, coverage, execution, comparisons, calculations } = job.result;
+  const { findings, coverage, execution, calculations } = job.result;
   fragments.clear();
   documents.clear();
-  for (const doc of job.documents) {
+  const archive = job.documents.some((doc) => doc.id === "contract");
+  for (const original of job.documents) {
+    const doc = archive && original.id === "report"
+      ? { ...original, role: typesByKey.get("report").archiveLabel } : original;
     documents.set(doc.id, doc);
     for (const part of doc.content) {
       for (const fragment of [part, ...(part.cells || [])]) {
@@ -734,70 +1011,76 @@ function render(job) {
     }
   }
   const isQwen = execution.source === "qwen";
-  if (isQwen) jobMode = "qwen";
-  const partial = job.status === "partial";
+  const paired = job.result.retrieval?.review;
+  if (isQwen || paired) jobMode = "qwen";
+  const review = reviewData(job);
+  const canRetry = job.status === "partial";
+  const partial = canRetry || Boolean(review.issue);
+  const semantic = coverage.semantic;
+  const processed = isQwen && !review.issue && Number.isInteger(semantic?.processed) && Number.isInteger(semantic.required)
+    ? `${semantic.processed} из ${semantic.required} фрагментов заявки и ТЗ` : "";
   $("#result-title").textContent = partial ? "Частичный отчёт" : "Результат проверки";
-  $("#partial-retry").hidden = !partial;
+  $("#partial-retry").hidden = !canRetry;
   const partialNote = $("#partial-note");
-  partialNote.textContent = partial
-    ? ["Qwen не завершила сверку. Ниже есть результаты проверки по правилам.", execution.reason].filter(Boolean).join(" ")
-    : "";
+  const reason = typeof execution.reason === "string" ? execution.reason.trim() : "";
+  const message = canRetry ? reason.replace(/\s*Повторите проверку\.$/, "") : reason;
+  partialNote.textContent = partial ? [
+    review.issue, message || (!review.issue && "Qwen не завершила сверку."), processed && `Обработано ${processed}.`, review.reportNote,
+  ].filter(Boolean).join(" ") : "";
   partialNote.hidden = !partial;
   $("#download-result").href = `${jobPath()}/result.json`;
   $("#result-action-error").hidden = true;
-  $("#result-source").textContent = isQwen ? "Локальные правила и Qwen"
-    : "Проверка по правилам на этом компьютере (CPU)";
+  $("#result-source").textContent = !isQwen ? "Проверка по правилам на этом компьютере (CPU)"
+    : partial && !review.decisions.length ? "Только результаты по правилам" : "Локальные правила и Qwen";
+  if (paired) {
+    $("#result-source").textContent = paired.status === "complete"
+      ? "Локальные правила и сравнение фрагментов с Qwen"
+      : "Локальные правила · сравнение с Qwen не завершено";
+  }
+  const metrics = [];
+  if (Number.isInteger(execution.steps)) metrics.push("Шагов Qwen - " + execution.steps);
+  if (Number.isInteger(execution.tool_calls)) metrics.push("Вызовов инструментов - " + execution.tool_calls);
+  $("#execution").hidden = isQwen && !metrics.length;
   $("#execution").textContent = isQwen
-    ? `Шагов Qwen - ${execution.steps} · запросов от модели к аудитору - ${execution.tool_calls}`
+    ? metrics.join(" · ")
     : "Правила учитывают только явно указанные данные. Если в разделе «Ручная сверка» есть замечания, откройте ссылки и сравните фрагменты с оригиналами. Отдельно проверьте, выполнены ли работы и имеют ли документы юридическую силу.";
   const sorted = [...findings].sort((a, b) => ["high", "medium", "low"].indexOf(a.severity) -
     ["high", "medium", "low"].indexOf(b.severity));
   const manual = sorted.filter((item) => item.type === "manual");
   const confirmed = sorted.filter((item) => item.type !== "manual");
-  const semantic = coverage.semantic;
-  const unreviewed = [...new Set([...(coverage.unreviewed || []), ...(semantic?.unreviewed || [])])];
+  const { unreviewed } = review;
   const summary = [`Найдено расхождений - ${confirmed.length}`, `Замечаний для ручной сверки - ${manual.length}`];
-  if (unreviewed.length) summary.push(`Фрагментов с неполной сверкой - ${unreviewed.length}`);
-  if (isQwen && semantic) {
-    const { processed, required, reviewed, manual: manualFragments } = semantic;
-    if (Number.isInteger(processed)) {
-      const manualNote = Number.isInteger(manualFragments)
-        ? `, из них для ручной сверки - ${manualFragments}`
-        : "";
-      summary.push(`Qwen обработала ${processed} из ${required} фрагментов заявки и ТЗ${manualNote}`);
-    } else {
-      summary.push(`Qwen сверила ${reviewed} из ${required} фрагментов заявки и ТЗ`);
-    }
+  if (unreviewed.size) summary.push(`Фрагментов с неполной сверкой - ${unreviewed.size}`);
+  if (review.reportNote) summary.push(review.reportNote);
+  if (processed) {
+    const manualNote = Number.isInteger(semantic.manual) ? `, из них для ручной сверки - ${semantic.manual}` : "";
+    summary.push("Qwen обработала " + processed + manualNote);
   }
   $("#result-summary").textContent = summary.join(" · ");
   $("#findings").replaceChildren(
     findingsGroup("Расхождения", confirmed, "Аудитор не нашёл расхождений в проверенных данных."),
     findingsGroup("Ручная сверка", manual, "Замечаний нет. Это не значит, что аудитор проверил все фрагменты."),
   );
-  $("#comparisons").replaceChildren(...(comparisons.length ? comparisons.map((item) => {
-    const row = element("div", undefined, "detail-item");
-    row.append(element("h3", labels[item.verdict]), element("p", keepAmountsTogether(item.explanation)));
-    if (item.evidence_quote) row.append(element("blockquote", item.evidence_quote));
-    row.append(sourceLinks([item.source, ...item.evidence]));
-    return row;
-  }) : [element("p", "Для этих документов нет сравнений.", "detail-item")]));
   $("#calculations").replaceChildren(...(calculations.length ? calculations.map((item) => {
     const row = element("div", undefined, "detail-item");
     row.append(element("h3", calculationTitle(item)), calculation(item), sourceLinks(item.sources));
     return row;
   }) : [element("p", "Аудитор не нашёл сумм, которые можно пересчитать.", "detail-item")]));
-  $("#documents").replaceChildren(...job.documents.map((doc) => {
+  $("#documents").replaceChildren(...Array.from(documents.values(), (doc) => {
     const row = element("div", undefined, "detail-item");
     row.append(evidenceLink({ doc }), element("p", `${doc.role} · фрагментов - ${doc.fragments}` +
       (doc.ocr_pages.length ? ` · распознавание на стр. ${doc.ocr_pages.join(", ")}` : ""), "hint"));
+    if (doc.unverified_raster_pages?.length) {
+      row.append(element("p", `Сверьте изображения в оригинале на стр. ${doc.unverified_raster_pages.join(", ")}.`));
+    }
     return row;
   }));
-  $("#unreviewed-section").hidden = !unreviewed.length;
+  $("#unreviewed-section").hidden = !unreviewed.size;
   $("#unreviewed").replaceChildren(
     element("p", "По этим фрагментам не все проверки дали результат. Откройте ссылки и сверьте текст с оригиналами.", "hint"),
     sourceLinks(unreviewed),
   );
-  window.renderReview(job);
+  window.renderReview(job, review);
   showResult(true);
 }
 

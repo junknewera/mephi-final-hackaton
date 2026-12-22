@@ -44,7 +44,7 @@
   .dark .kicker, .dark .label { color: var(--mint); }
   h1, h2, h3 { font-weight: 740; letter-spacing: -.04em; }
   h1 { font-size: 90px; line-height: .99; }
-  h2 { font-size: 59px; line-height: 1.02; margin: 16px 0 38px; }
+  h2 { font-size: 52px; line-height: 1.02; margin: 16px 0 38px; }
   h3 { font-size: 32px; line-height: 1.11; }
   p { font-size: 23px; line-height: 1.32; }
   .small { font-size: 20px; line-height: 1.35; color: var(--muted); }
@@ -149,7 +149,7 @@
 </head>
 <body>
 <section class="slide dark" aria-labelledby="slide-1">
-  <div class="kicker">Хакатон МИФИ · Кейс Московского экспортного центра</div>
+  <div class="kicker">Команда №11 · МИФИ · Кейс 1 · Московский экспортный центр</div>
   <div class="hero">
     <div>
       <h1 id="slide-1">Аудит<br>отчётности<br>МЭЦ</h1>
@@ -163,7 +163,7 @@
       <figcaption class="small">Эксперт получает замечание и&nbsp;адрес в&nbsp;документе.</figcaption>
     </figure>
   </div>
-  <footer><span>Аудит отчётности МЭЦ</span><span>1 / 8</span></footer>
+  <footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>1 / 11</span></footer>
 </section>
 <section class="slide" aria-labelledby="slide-2">
   <div class="kicker">Входные документы</div>
@@ -171,19 +171,19 @@
   <div class="input-grid">
     <div class="panel">
       <div class="label">Основной комплект</div>
-      <div class="file"><span>Заявка</span><span class="format">DOCX</span></div>
-      <div class="file"><span>Техническое задание</span><span class="format">DOCX</span></div>
-      <div class="file"><span>Калькуляция</span><span class="format">XLSX</span></div>
-      <div class="file"><span>Итоговый отчёт</span><span class="format">PDF</span></div>
+      <div class="file"><span>Заявка</span><span class="format">PDF · DOCX · XLSX</span></div>
+      <div class="file"><span>Техническое задание</span><span class="format">PDF · DOCX · XLSX</span></div>
+      <div class="file"><span>Калькуляция</span><span class="format">PDF · DOCX · XLSX</span></div>
+      <div class="file"><span>Итоговый отчёт</span><span class="format">PDF · DOCX · XLSX</span></div>
     </div>
     <div class="panel primary">
       <div class="label">Дополнительные документы</div>
-      <h3>Первичка в PDF</h3>
-      <p>Акт, счёт, УПД, платёжное поручение.</p>
+      <h3>Первичные документы</h3>
+      <p>Акт, счёт, УПД и платёжное поручение можно приложить в тех же форматах.</p>
     </div>
   </div>
-  <p class="small under">Сверки выполняются локально на CPU. Текст со сканов распознаёт Tesseract.</p>
-  <footer><span>Аудит отчётности МЭЦ</span><span>2 / 8</span></footer>
+  <p class="small under">Для договора, финансового и содержательного отчётов предусмотрена отдельная частичная сверка.</p>
+  <footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>2 / 11</span></footer>
 </section>
 <section class="slide" aria-labelledby="slide-3">
   <div class="kicker">Источники сверки</div>
@@ -191,18 +191,18 @@
   <table class="compare">
     <thead><tr><th scope="col">Что сверяем</th><th scope="col">Откуда берём данные</th><th scope="col">Что видит эксперт</th></tr></thead>
     <tbody>
-      <tr><td>Дата фото</td><td>Период работ в ТЗ ↔ дата фото в отчёте</td><td>Пункт ТЗ, фрагмент OCR и скан</td></tr>
-      <tr><td>Строки и итог</td><td>Объём × ставка, сумма строк ↔ заявленные суммы</td><td>Ячейки калькуляции и разницу</td></tr>
-      <tr><td>Суммы и номера</td><td>Реквизиты договора ↔ отчёт и первичка</td><td>Фрагменты с суммой или номером</td></tr>
-      <tr><td>Наличие первички</td><td>Явное требование ТЗ ↔ приложенные PDF</td><td>Требование и вид недостающего документа</td></tr>
+      <tr><td>Дата фото</td><td>Период работ в ТЗ и дата фото в отчёте</td><td>Пункт ТЗ, фрагмент OCR и скан</td></tr>
+      <tr><td>Строки и итог</td><td>Объём × ставка, сумма строк и заявленные суммы</td><td>Ячейки калькуляции и разницу</td></tr>
+      <tr><td>Суммы и номера</td><td>Реквизиты договора и отчёт и первичка</td><td>Фрагменты с суммой или номером</td></tr>
+      <tr><td>Наличие первички</td><td>Требование ТЗ и приложенные файлы</td><td>Требование и вид недостающего документа</td></tr>
     </tbody>
   </table>
   <p class="small under">Замечание можно проверить по исходному абзацу, ячейке или странице.</p>
-  <footer><span>Аудит отчётности МЭЦ</span><span>3 / 8</span></footer>
+  <footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>3 / 11</span></footer>
 </section>
 <section class="slide" aria-labelledby="slide-4">
   <div class="kicker">Живой показ · локальная проверка на CPU</div>
-  <h2 id="slide-4">Дата фото против срока в ТЗ</h2>
+  <h2 id="slide-4">Когда сделано фото?</h2>
   <figure class="calendar" aria-label="Период работ 10–12 июня 2026 года. Фото №05 от 9 июня вне периода, фото №06 от 11 июня внутри.">
     <div class="period label">Период работ по ТЗ · июнь 2026</div>
     <div class="day before"><b>09 июня</b><span class="small">Фото №05</span></div>
@@ -223,11 +223,11 @@
     </div>
   </div>
   <p class="small under">Оба примера проходят те же проверки, что и загруженные файлы.</p>
-  <footer><span>Аудит отчётности МЭЦ</span><span>4 / 8</span></footer>
+  <footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>4 / 11</span></footer>
 </section>
 <section class="slide dark" aria-labelledby="slide-5">
-  <div class="kicker">Отдельное демо · встроенный сценарий reference</div>
-  <h2 id="slide-5">Мониторинг ошибок.<br>Почему итог выше на 6 000&nbsp;₽?</h2>
+  <div class="kicker">Пример из сервиса · Калькуляция</div>
+  <h2 id="slide-5">Почему работа стоит<br>на 6 000 ₽ дороже расчёта?</h2>
   <div class="calc">
     <div class="calc-main">
       <div class="label">Пересчёт по калькуляции</div>
@@ -244,8 +244,8 @@
       <p class="small">30 000 − 24 000</p>
     </div>
   </div>
-  <p class="small under">Второе замечание — выгрузка журнала, которую требует ТЗ (абзац&nbsp;3).<br>В исправленном варианте указаны 24 000&nbsp;₽ и приложена выгрузка.</p>
-  <footer><span>Аудит отчётности МЭЦ</span><span>5 / 8</span></footer>
+  <p class="small under">В отчёте нет выгрузки журнала, которую требует ТЗ (абзац&nbsp;3).<br>В исправленном варианте указаны 24 000&nbsp;₽ и приложена выгрузка.</p>
+  <footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>5 / 11</span></footer>
 </section>
 <section class="slide" aria-labelledby="slide-6">
   <div class="kicker">Решение эксперта</div>
@@ -255,7 +255,7 @@
       <div class="label">№13 · ручная сверка</div>
       <h3>Платёж обозначен как частичный</h3>
       <p>В платёжном поручении указано, что остаток оплачивается отдельно.</p>
-      <div class="evidence">Источник — фрагмент платёжного поручения.</div>
+      <div class="evidence">См. назначение платежа в поручении.</div>
     </article>
     <div class="panel actions">
       <div class="label">Действия эксперта</div>
@@ -265,48 +265,40 @@
     </div>
   </div>
   <p class="small under">Эксперт решает, достаточно ли подтверждений для приёмки.</p>
-  <footer><span>Аудит отчётности МЭЦ</span><span>6 / 8</span></footer>
+  <footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>6 / 11</span></footer>
 </section>
-<section class="slide" aria-labelledby="slide-7">
-  <div class="kicker">Результаты</div>
-  <h2 id="slide-7">15 из 15 заложенных ошибок</h2>
-  <div class="results">
-    <div class="panel">
-      <div class="label">Синтетический регрессионный набор</div>
-      <strong class="score">14</strong>
-      <p>комплектов · 95 документов</p>
-      <p class="small result-note">Два независимых прогона на одном наборе дали одинаковый результат.</p>
-    </div>
-    <div class="panel primary">
-      <div class="label">Единица оценки · пара «комплект, код»</div>
-      <div class="metrics">
-        <div><b>1.000</b><span class="small">Precision</span></div>
-        <div><b>1.000</b><span class="small">Recall</span></div>
-        <div><b>1.000</b><span class="small">F1</span></div>
-      </div>
-      <p>0 лишних (FP) · 0 пропусков (FN)</p>
-      <p class="small result-note">Отдельно — 1 ручная сверка в №13.</p>
-    </div>
-  </div>
-  <p class="small under">Перенос результата на реальные договоры ещё предстоит проверить.</p>
-  <footer><span>Аудит отчётности МЭЦ</span><span>7 / 8</span></footer>
-</section>
-<section class="slide dark" aria-labelledby="slide-8">
-  <div class="kicker">Границы и следующий шаг</div>
-  <h2 id="slide-8">Сверку запускает программа.<br>Решение принимает эксперт.</h2>
-  <div class="closing">
-    <div class="panel">
-      <div class="label">Границы</div>
-      <h3>Комплекты из общих шаблонов</h3>
-      <p>Метрики относятся к синтетике. Эвристики проекта требуют согласования с МЭЦ.</p>
-    </div>
-    <div class="panel next">
-      <div class="label">Следующий шаг</div>
-      <h3>Проверить перенос на другие формы</h3>
-      <p>Согласовать правила с экспертом и проверить их на разнообразных комплектах.</p>
-    </div>
-  </div>
-  <footer><span>Аудит отчётности МЭЦ</span><span>8 / 8</span></footer>
-</section>
-</body>
-</html>
+<section class="slide" aria-labelledby="slide-7"><div class="kicker">Как устроен аудитор</div><h2 id="slide-7">Что происходит на компьютере</h2>
+<table class="compare"><thead><tr><th>Этап</th><th>Средства</th><th>Результат</th></tr></thead><tbody>
+<tr><td>Извлечение</td><td>Парсеры PDF, DOCX и XLSX.<br>Для сканов используем Tesseract.</td><td>Текст и числа с адресом ячейки, абзаца или страницы.</td></tr>
+<tr><td>Таблицы</td><td>Расширенный режим с PP-OCRv5, Table Transformer и E5.</td><td>Строки, назначение столбцов, повторное чтение спорных чисел.</td></tr>
+<tr><td>Сопоставление</td><td>Правила по реквизитам, работам и условиям ТЗ.</td><td>Связанные фрагменты. Для поиска по смыслу можно подключить модель.</td></tr>
+<tr><td>Проверка</td><td>Формулы и сравнение сумм.</td><td>Расхождение или вопрос эксперту. Результат доступен в JSON.</td></tr>
+</tbody></table><p class="small under">Готовый контейнер выполняет основную проверку без интернета и видеокарты.</p><footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>7 / 11</span></footer></section>
+<section class="slide" aria-labelledby="slide-8"><div class="kicker">Проверка по разметке · Синтетические документы</div><h2 id="slide-8">На 14 комплектах нашли все 15 ошибок</h2>
+<div class="results"><div class="panel"><div class="label">Коды замечаний</div><strong class="score">15 / 15</strong>
+<p>95 документов. Лишних кодов нет.</p><p class="small result-note">Один случай частичной оплаты передан специалисту отдельно.</p></div>
+<div class="panel primary"><div class="label">Разные форматы</div><strong class="score">405 / 405</strong><p>совпадений сумм и кодов</p>
+<p class="small result-note">Для пяти комплектов проверили по 81 комбинации PDF, DOCX и XLSX.</p></div></div>
+<p class="small under">Это проверка повторяемости на знакомых формах. В четырёх отдельных примерах с договорами ожидаемые коды также совпали.</p><footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>8 / 11</span></footer></section>
+<section class="slide" aria-labelledby="slide-9"><div class="kicker">Отдельное испытание · 180 сканов калькуляций</div><h2 id="slide-9">Итоги сложнее проверить, чем строки</h2>
+<div class="results"><div class="panel"><div class="label">Ошибки в расчёте позиций</div><strong class="score">49 из 71</strong>
+<div style="background:#dce7e5;margin:18px 0;height:18px"><div style="background:#075d4a;width:69%;height:100%"></div></div>
+<p>Количество умножаем на ставку.</p></div>
+<div class="panel"><div class="label">Ошибки в итогах</div><strong class="score">16 из 69</strong>
+<div style="background:#dce7e5;margin:18px 0;height:18px"><div style="background:#aa5b32;width:23.19%;height:100%"></div></div>
+<p>Нужно понять, какие строки сложить.</p></div></div>
+<p class="under">Локально выявили 65 из 140 ошибок. Ещё в 13 случаях видна разница, но состав итога нужно уточнить. В 62 случаях аудитор пропустил расхождение.</p>
+<p class="small under">На 16 новых сканах нашли 7 из 12 ошибок. На всех 180 сканах по разметке ложных тревог нет.</p><footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>9 / 11</span></footer></section>
+<section class="slide" aria-labelledby="slide-10"><div class="kicker">Разбор результата · Скан калькуляции</div><h2 id="slide-10">Что делать с разницей в 180 ₽</h2>
+<div style="display:grid;grid-template-columns:1.55fr 1fr;gap:25px;align-items:center">
+<img src="../validation/scans/source.png" alt="Результат проверки с исходными строками" style="width:100%;height:393px;object-fit:contain;object-position:top left"/>
+<div><div class="label">Стоимость трёх позиций</div><h3 style="margin:15px 0 25px">3 060 + 2 220 + 960<br>= 6 240 ₽</h3>
+<div class="label">В строке «Всего за партию»</div><h3 style="margin:15px 0 25px">6 420 ₽</h3>
+<p>Проверяем, входят ли туда другие расходы. До уточнения аудитор оставляет вопрос открытым.</p></div></div><footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>10 / 11</span></footer></section>
+<section class="slide dark" aria-labelledby="slide-11"><div class="kicker">Выводы · Команда №11</div><h2 id="slide-11">Что получает специалист</h2>
+<div class="closing"><div class="panel"><div class="label">Можно проверить сразу</div><h3>Суммы, даты и документы</h3>
+<p>В каждом замечании видны основание и источник. По ссылке можно открыть нужную строку и запросить уточнение у подрядчика.</p></div>
+<div class="panel next"><div class="label">Остаётся эксперту</div><h3>Проверка полноты и приёмка</h3>
+<p>Сложные сканы, промежуточные итоги и свободные описания требуют внимания. Следующий шаг - измерить качество на документах МЭЦ.</p></div></div>
+<p style="margin-top:30px"><a style="color:#c9efab" href="https://github.com/junknewera/mephi-final-hackaton/blob/main/DELIVERY.md">Отчёт команды</a> &nbsp; &nbsp; <a style="color:#c9efab" href="https://github.com/junknewera/mephi-final-hackaton/blob/main/presentation/demo.mp4">Видео проверки</a> &nbsp; &nbsp; <a style="color:#c9efab" href="https://github.com/junknewera/mephi-final-hackaton">Репозиторий и запуск</a></p><footer><span>Команда №11 · Аудит отчётности МЭЦ</span><span>11 / 11</span></footer></section>
+</body></html>

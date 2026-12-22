@@ -1,0 +1,1062 @@
+{
+  "status": "done",
+  "result": {
+    "calculations": [
+      {
+        "claimed": "96000.00",
+        "code": "budget_product",
+        "computed": "96000.00",
+        "delta": "0.00",
+        "label": "Стоимость позиции «Монтаж модулей экспозиции»",
+        "matches": true,
+        "operands": [
+          "3",
+          "32000.00"
+        ],
+        "operation": "product",
+        "sources": [
+          "budget:4:B4",
+          "budget:4:C4",
+          "budget:4:D4"
+        ]
+      },
+      {
+        "claimed": "72000.00",
+        "code": "budget_product",
+        "computed": "72000.00",
+        "delta": "0.00",
+        "label": "Стоимость позиции «Установка световых секций»",
+        "matches": true,
+        "operands": [
+          "4",
+          "18000.00"
+        ],
+        "operation": "product",
+        "sources": [
+          "budget:5:B5",
+          "budget:5:C5",
+          "budget:5:D5"
+        ]
+      },
+      {
+        "claimed": "168000.00",
+        "code": "budget_total",
+        "computed": "168000.00",
+        "delta": "0.00",
+        "label": "Сумма строк калькуляции",
+        "matches": true,
+        "operands": [
+          "96000.00",
+          "72000.00"
+        ],
+        "operation": "sum",
+        "sources": [
+          "budget:4:D4",
+          "budget:5:D5",
+          "budget:6:D6"
+        ]
+      },
+      {
+        "claimed": "168000.00",
+        "code": "contract_total",
+        "computed": "168000.00",
+        "delta": "0.00",
+        "label": "Итог калькуляции и сумма договора в заявке",
+        "matches": true,
+        "operands": [
+          "168000.00"
+        ],
+        "operation": "equal",
+        "sources": [
+          "application:6",
+          "budget:6:D6"
+        ]
+      },
+      {
+        "claimed": "168000.00",
+        "code": "report_total",
+        "computed": "168000.00",
+        "delta": "0.00",
+        "label": "Итог отчёта и сумма договора в заявке",
+        "matches": true,
+        "operands": [
+          "168000.00"
+        ],
+        "operation": "equal",
+        "sources": [
+          "application:6",
+          "report:1:7"
+        ]
+      },
+      {
+        "claimed": "168000.00",
+        "code": "budget_report_total",
+        "computed": "168000.00",
+        "delta": "0.00",
+        "label": "Итог калькуляции и итог отчёта",
+        "matches": true,
+        "operands": [
+          "168000.00"
+        ],
+        "operation": "equal",
+        "sources": [
+          "budget:6:D6",
+          "report:1:7"
+        ]
+      },
+      {
+        "claimed": "168000.00",
+        "code": "act_total",
+        "computed": "168000.00",
+        "delta": "0.00",
+        "label": "Акт и сумма договора в заявке",
+        "matches": true,
+        "operands": [
+          "168000.00"
+        ],
+        "operation": "equal",
+        "sources": [
+          "application:6",
+          "act:1:7"
+        ]
+      },
+      {
+        "claimed": "168000.00",
+        "code": "invoice_total",
+        "computed": "168000.00",
+        "delta": "0.00",
+        "label": "Счёт и сумма договора в заявке",
+        "matches": true,
+        "operands": [
+          "168000.00"
+        ],
+        "operation": "equal",
+        "sources": [
+          "application:6",
+          "invoice:1:7"
+        ]
+      },
+      {
+        "claimed": "168000.00",
+        "code": "upd_total",
+        "computed": "168000.00",
+        "delta": "0.00",
+        "label": "УПД и сумма договора в заявке",
+        "matches": true,
+        "operands": [
+          "168000.00"
+        ],
+        "operation": "equal",
+        "sources": [
+          "application:6",
+          "upd:1:7"
+        ]
+      },
+      {
+        "claimed": "168000.00",
+        "code": "payment_total",
+        "computed": "168000.00",
+        "delta": "0.00",
+        "label": "Платёжное поручение и сумма договора в заявке",
+        "matches": true,
+        "operands": [
+          "168000.00"
+        ],
+        "operation": "equal",
+        "sources": [
+          "application:6",
+          "payment:1:7"
+        ]
+      }
+    ],
+    "comparisons": [
+      {
+        "code": "photo_date",
+        "evidence": [
+          "report:1:6"
+        ],
+        "explanation": "Дата фото 11.06.2026, период работ 10.06.2026 - 12.06.2026.",
+        "source": "specification:4",
+        "verdict": "covered"
+      },
+      {
+        "code": "contract_ref",
+        "evidence": [
+          "report:1:5"
+        ],
+        "explanation": "Документ «Отчёт» ссылается на договор № 2605.",
+        "source": "application:4",
+        "verdict": "covered"
+      },
+      {
+        "code": "contract_ref",
+        "evidence": [
+          "act:1:4"
+        ],
+        "explanation": "Документ «Акт» ссылается на договор № 2605.",
+        "source": "application:4",
+        "verdict": "covered"
+      },
+      {
+        "code": "contract_ref",
+        "evidence": [
+          "invoice:1:4"
+        ],
+        "explanation": "Документ «Счёт» ссылается на договор № 2605.",
+        "source": "application:4",
+        "verdict": "covered"
+      },
+      {
+        "code": "contract_ref",
+        "evidence": [
+          "upd:1:4"
+        ],
+        "explanation": "Документ «УПД» ссылается на договор № 2605.",
+        "source": "application:4",
+        "verdict": "covered"
+      },
+      {
+        "code": "contract_ref",
+        "evidence": [
+          "payment:1:4"
+        ],
+        "explanation": "Документ «Платёжное поручение» ссылается на договор № 2605.",
+        "source": "application:4",
+        "verdict": "covered"
+      },
+      {
+        "code": "missing_act",
+        "evidence": [
+          "act:1:1"
+        ],
+        "explanation": "Требование ТЗ выполнено по комплектности. Документ «Акт» загружен.",
+        "source": "specification:7",
+        "verdict": "covered"
+      },
+      {
+        "code": "missing_invoice",
+        "evidence": [
+          "invoice:1:1"
+        ],
+        "explanation": "Требование ТЗ выполнено по комплектности. Документ «Счёт» загружен.",
+        "source": "specification:8",
+        "verdict": "covered"
+      },
+      {
+        "code": "missing_upd",
+        "evidence": [
+          "upd:1:1"
+        ],
+        "explanation": "Требование ТЗ выполнено по комплектности. Документ «УПД» загружен.",
+        "source": "specification:9",
+        "verdict": "covered"
+      },
+      {
+        "code": "missing_payment",
+        "evidence": [
+          "payment:1:1"
+        ],
+        "explanation": "Требование ТЗ выполнено по комплектности. Документ «Платёжное поручение» загружен.",
+        "source": "specification:10",
+        "verdict": "covered"
+      },
+      {
+        "code": "payment_ref",
+        "evidence": [
+          "payment:1:8"
+        ],
+        "explanation": "Основание платежа совпадает со счётом № 563 от 10.06.2026.",
+        "source": "invoice:1:2",
+        "verdict": "covered"
+      }
+    ],
+    "coverage": {
+      "by_code": {
+        "act_total": {
+          "passed": 1
+        },
+        "budget_product": {
+          "passed": 2
+        },
+        "budget_report_total": {
+          "passed": 1
+        },
+        "budget_total": {
+          "passed": 1
+        },
+        "contract_ref": {
+          "passed": 5
+        },
+        "contract_total": {
+          "passed": 1
+        },
+        "invoice_total": {
+          "passed": 1
+        },
+        "missing_act": {
+          "passed": 1
+        },
+        "missing_invoice": {
+          "passed": 1
+        },
+        "missing_payment": {
+          "passed": 1
+        },
+        "missing_upd": {
+          "passed": 1
+        },
+        "payment_ref": {
+          "passed": 1
+        },
+        "payment_total": {
+          "passed": 1
+        },
+        "photo_date": {
+          "passed": 1
+        },
+        "report_total": {
+          "passed": 1
+        },
+        "upd_total": {
+          "passed": 1
+        }
+      },
+      "calculations": 10,
+      "confirmed": 0,
+      "covered": 11,
+      "documents": 8,
+      "manual": 0,
+      "not_applicable": 0,
+      "required": 22,
+      "reviewed": 10,
+      "unreviewed": [
+        "application:1",
+        "application:2",
+        "application:3",
+        "application:5",
+        "application:7",
+        "application:8",
+        "application:9",
+        "specification:1",
+        "specification:2",
+        "specification:3",
+        "specification:5",
+        "specification:6"
+      ]
+    },
+    "execution": {
+      "source": "rules",
+      "steps": 21,
+      "tool_calls": 0
+    },
+    "findings": [],
+    "retrieval": {
+      "model": "multilingual-e5-small",
+      "rows": [
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:5"
+          ],
+          "source": "application:2"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:5"
+          ],
+          "source": "application:3"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:6"
+          ],
+          "source": "application:5"
+        },
+        {
+          "candidates": [
+            "report:1:7",
+            "report:1:5"
+          ],
+          "source": "application:6"
+        },
+        {
+          "candidates": [
+            "report:1:6",
+            "report:1:2"
+          ],
+          "source": "application:8"
+        },
+        {
+          "candidates": [
+            "report:1:6",
+            "report:1:2"
+          ],
+          "source": "application:9"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:5"
+          ],
+          "source": "specification:2"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:5"
+          ],
+          "source": "specification:3"
+        },
+        {
+          "candidates": [
+            "report:1:6",
+            "report:1:7"
+          ],
+          "source": "specification:4"
+        },
+        {
+          "candidates": [
+            "report:1:6",
+            "report:1:2"
+          ],
+          "source": "specification:5"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:5"
+          ],
+          "source": "specification:6"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:7"
+          ],
+          "source": "specification:7"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:7"
+          ],
+          "source": "specification:8"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:5"
+          ],
+          "source": "specification:9"
+        },
+        {
+          "candidates": [
+            "report:1:7",
+            "report:1:2"
+          ],
+          "source": "specification:10"
+        }
+      ],
+      "status": "ready",
+      "truncated": []
+    },
+    "sum_observations": []
+  },
+  "documents": [
+    {
+      "content": [
+        {
+          "id": "application:1",
+          "location": "абзац 1",
+          "text": "Заявка на выполнение работ"
+        },
+        {
+          "id": "application:2",
+          "location": "абзац 2",
+          "text": "Синтетический учебный комплект"
+        },
+        {
+          "id": "application:3",
+          "location": "абзац 3",
+          "text": "Реквизиты проекта"
+        },
+        {
+          "id": "application:4",
+          "location": "абзац 4",
+          "text": "Договор № 2605"
+        },
+        {
+          "id": "application:5",
+          "location": "абзац 5",
+          "text": "Исполнитель: ООО «Макет Стенд»"
+        },
+        {
+          "id": "application:6",
+          "location": "абзац 6",
+          "text": "Сумма договора: 168 000,00 руб."
+        },
+        {
+          "id": "application:7",
+          "location": "абзац 7",
+          "text": "Описание работ"
+        },
+        {
+          "id": "application:8",
+          "location": "абзац 8",
+          "text": "Монтаж выставочной экспозиции"
+        },
+        {
+          "id": "application:9",
+          "location": "абзац 9",
+          "text": "Планируемый результат: Монтаж модулей экспозиции; Установка световых секций."
+        }
+      ],
+      "fragments": 9,
+      "id": "application",
+      "name": "application.docx",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 0,
+      "raster_pages": [],
+      "role": "Заявка",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "specification:1",
+          "location": "абзац 1",
+          "text": "Техническое задание"
+        },
+        {
+          "id": "specification:2",
+          "location": "абзац 2",
+          "text": "Синтетический учебный комплект"
+        },
+        {
+          "id": "specification:3",
+          "location": "абзац 3",
+          "text": "Сроки и результат"
+        },
+        {
+          "id": "specification:4",
+          "location": "абзац 4",
+          "text": "Период выполнения работ: 10.06.2026 - 12.06.2026"
+        },
+        {
+          "id": "specification:5",
+          "location": "абзац 5",
+          "text": "Результат: монтаж выставочной экспозиции."
+        },
+        {
+          "id": "specification:6",
+          "location": "абзац 6",
+          "text": "Документы к сдаче"
+        },
+        {
+          "id": "specification:7",
+          "location": "абзац 7",
+          "text": "Требуется: Акт"
+        },
+        {
+          "id": "specification:8",
+          "location": "абзац 8",
+          "text": "Требуется: Счёт"
+        },
+        {
+          "id": "specification:9",
+          "location": "абзац 9",
+          "text": "Требуется: УПД"
+        },
+        {
+          "id": "specification:10",
+          "location": "абзац 10",
+          "text": "Требуется: Платёжное поручение"
+        }
+      ],
+      "fragments": 10,
+      "id": "specification",
+      "name": "specification.docx",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 0,
+      "raster_pages": [],
+      "role": "Техническое задание",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "cells": [
+            {
+              "id": "budget:1:A1",
+              "location": "лист «Калькуляция», A1",
+              "text": "Синтетический учебный комплект"
+            }
+          ],
+          "id": "budget:1",
+          "location": "лист «Калькуляция», строка 1",
+          "text": "Синтетический учебный комплект"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:2:A2",
+              "location": "лист «Калькуляция», A2",
+              "text": "Монтаж выставочной экспозиции"
+            }
+          ],
+          "id": "budget:2",
+          "location": "лист «Калькуляция», строка 2",
+          "text": "Монтаж выставочной экспозиции"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:3:A3",
+              "location": "лист «Калькуляция», A3",
+              "text": "Наименование"
+            },
+            {
+              "id": "budget:3:B3",
+              "location": "лист «Калькуляция», B3",
+              "text": "Количество"
+            },
+            {
+              "id": "budget:3:C3",
+              "location": "лист «Калькуляция», C3",
+              "text": "Цена"
+            },
+            {
+              "id": "budget:3:D3",
+              "location": "лист «Калькуляция», D3",
+              "text": "Сумма"
+            }
+          ],
+          "id": "budget:3",
+          "location": "лист «Калькуляция», строка 3",
+          "text": "Наименование | Количество | Цена | Сумма"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:4:A4",
+              "location": "лист «Калькуляция», A4",
+              "text": "Монтаж модулей экспозиции"
+            },
+            {
+              "id": "budget:4:B4",
+              "location": "лист «Калькуляция», B4",
+              "number": "3",
+              "text": "3"
+            },
+            {
+              "id": "budget:4:C4",
+              "location": "лист «Калькуляция», C4",
+              "number": "32000",
+              "text": "32000"
+            },
+            {
+              "id": "budget:4:D4",
+              "location": "лист «Калькуляция», D4",
+              "number": "96000",
+              "text": "96000"
+            }
+          ],
+          "id": "budget:4",
+          "location": "лист «Калькуляция», строка 4",
+          "text": "Монтаж модулей экспозиции"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:5:A5",
+              "location": "лист «Калькуляция», A5",
+              "text": "Установка световых секций"
+            },
+            {
+              "id": "budget:5:B5",
+              "location": "лист «Калькуляция», B5",
+              "number": "4",
+              "text": "4"
+            },
+            {
+              "id": "budget:5:C5",
+              "location": "лист «Калькуляция», C5",
+              "number": "18000",
+              "text": "18000"
+            },
+            {
+              "id": "budget:5:D5",
+              "location": "лист «Калькуляция», D5",
+              "number": "72000",
+              "text": "72000"
+            }
+          ],
+          "id": "budget:5",
+          "location": "лист «Калькуляция», строка 5",
+          "text": "Установка световых секций"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:6:A6",
+              "location": "лист «Калькуляция», A6",
+              "text": "Итого"
+            },
+            {
+              "id": "budget:6:D6",
+              "location": "лист «Калькуляция», D6",
+              "number": "168000",
+              "text": "168000"
+            }
+          ],
+          "id": "budget:6",
+          "location": "лист «Калькуляция», строка 6",
+          "text": "Итого"
+        }
+      ],
+      "fragments": 6,
+      "id": "budget",
+      "name": "budget.xlsx",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 0,
+      "raster_pages": [],
+      "role": "Калькуляция",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "report:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Лист 1"
+        },
+        {
+          "id": "report:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": true,
+          "page": 1,
+          "text": "Синтетический учебный комплект"
+        },
+        {
+          "id": "report:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": true,
+          "page": 1,
+          "text": "Итоговый отчёт"
+        },
+        {
+          "id": "report:1:4",
+          "location": "стр. 1, абзац 4",
+          "ocr": true,
+          "page": 1,
+          "text": "Выполненные работы"
+        },
+        {
+          "id": "report:1:5",
+          "location": "стр. 1, абзац 5",
+          "ocr": true,
+          "page": 1,
+          "text": "Договор № 2605"
+        },
+        {
+          "id": "report:1:6",
+          "location": "стр. 1, абзац 6",
+          "ocr": true,
+          "page": 1,
+          "text": "Монтаж выставочной экспозиции\nДата фото: 11.06.2026"
+        },
+        {
+          "id": "report:1:7",
+          "location": "стр. 1, абзац 7",
+          "ocr": true,
+          "page": 1,
+          "text": "Итого: 168 000,00 руб."
+        }
+      ],
+      "fragments": 7,
+      "id": "report",
+      "name": "report.pdf",
+      "ocr_pages": [
+        1
+      ],
+      "ocr_sources": {
+        "1": "tesseract"
+      },
+      "pages": 1,
+      "raster_pages": [
+        1
+      ],
+      "role": "Итоговый отчёт",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "act:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Синтетический учебный комплект"
+        },
+        {
+          "id": "act:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": false,
+          "page": 1,
+          "text": "Акт № 263 от 12.06.2026"
+        },
+        {
+          "id": "act:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": false,
+          "page": 1,
+          "text": "Реквизиты и сумма"
+        },
+        {
+          "id": "act:1:4",
+          "location": "стр. 1, абзац 4",
+          "ocr": false,
+          "page": 1,
+          "text": "Договор № 2605"
+        },
+        {
+          "id": "act:1:5",
+          "location": "стр. 1, абзац 5",
+          "ocr": false,
+          "page": 1,
+          "text": "Исполнитель: ООО «Макет Стенд»"
+        },
+        {
+          "id": "act:1:6",
+          "location": "стр. 1, абзац 6",
+          "ocr": false,
+          "page": 1,
+          "text": "Монтаж выставочной экспозиции"
+        },
+        {
+          "id": "act:1:7",
+          "location": "стр. 1, абзац 7",
+          "ocr": false,
+          "page": 1,
+          "text": "Итого: 168 000,00 руб."
+        }
+      ],
+      "fragments": 7,
+      "id": "act",
+      "name": "act.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "Акт",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "invoice:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Синтетический учебный комплект"
+        },
+        {
+          "id": "invoice:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": false,
+          "page": 1,
+          "text": "Счёт № 563 от 10.06.2026"
+        },
+        {
+          "id": "invoice:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": false,
+          "page": 1,
+          "text": "Реквизиты и сумма"
+        },
+        {
+          "id": "invoice:1:4",
+          "location": "стр. 1, абзац 4",
+          "ocr": false,
+          "page": 1,
+          "text": "Договор № 2605"
+        },
+        {
+          "id": "invoice:1:5",
+          "location": "стр. 1, абзац 5",
+          "ocr": false,
+          "page": 1,
+          "text": "Исполнитель: ООО «Макет Стенд»"
+        },
+        {
+          "id": "invoice:1:6",
+          "location": "стр. 1, абзац 6",
+          "ocr": false,
+          "page": 1,
+          "text": "Монтаж выставочной экспозиции"
+        },
+        {
+          "id": "invoice:1:7",
+          "location": "стр. 1, абзац 7",
+          "ocr": false,
+          "page": 1,
+          "text": "Итого: 168 000,00 руб."
+        }
+      ],
+      "fragments": 7,
+      "id": "invoice",
+      "name": "invoice.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "Счёт",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "upd:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Синтетический учебный комплект"
+        },
+        {
+          "id": "upd:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": false,
+          "page": 1,
+          "text": "УПД № 863 от 12.06.2026"
+        },
+        {
+          "id": "upd:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": false,
+          "page": 1,
+          "text": "Реквизиты и сумма"
+        },
+        {
+          "id": "upd:1:4",
+          "location": "стр. 1, абзац 4",
+          "ocr": false,
+          "page": 1,
+          "text": "Договор № 2605"
+        },
+        {
+          "id": "upd:1:5",
+          "location": "стр. 1, абзац 5",
+          "ocr": false,
+          "page": 1,
+          "text": "Исполнитель: ООО «Макет Стенд»"
+        },
+        {
+          "id": "upd:1:6",
+          "location": "стр. 1, абзац 6",
+          "ocr": false,
+          "page": 1,
+          "text": "Монтаж выставочной экспозиции"
+        },
+        {
+          "id": "upd:1:7",
+          "location": "стр. 1, абзац 7",
+          "ocr": false,
+          "page": 1,
+          "text": "Итого: 168 000,00 руб."
+        }
+      ],
+      "fragments": 7,
+      "id": "upd",
+      "name": "upd.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "УПД",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "payment:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Синтетический учебный комплект"
+        },
+        {
+          "id": "payment:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": false,
+          "page": 1,
+          "text": "Платёжное поручение № 1063 от 12.06.2026"
+        },
+        {
+          "id": "payment:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": false,
+          "page": 1,
+          "text": "Реквизиты и сумма"
+        },
+        {
+          "id": "payment:1:4",
+          "location": "стр. 1, абзац 4",
+          "ocr": false,
+          "page": 1,
+          "text": "Договор № 2605"
+        },
+        {
+          "id": "payment:1:5",
+          "location": "стр. 1, абзац 5",
+          "ocr": false,
+          "page": 1,
+          "text": "Исполнитель: ООО «Макет Стенд»"
+        },
+        {
+          "id": "payment:1:6",
+          "location": "стр. 1, абзац 6",
+          "ocr": false,
+          "page": 1,
+          "text": "Монтаж выставочной экспозиции"
+        },
+        {
+          "id": "payment:1:7",
+          "location": "стр. 1, абзац 7",
+          "ocr": false,
+          "page": 1,
+          "text": "Итого: 168 000,00 руб."
+        },
+        {
+          "id": "payment:1:8",
+          "location": "стр. 1, абзац 8",
+          "ocr": false,
+          "page": 1,
+          "text": "Основание: Счёт № 563 от 10.06.2026"
+        },
+        {
+          "id": "payment:1:9",
+          "location": "стр. 1, абзац 9",
+          "ocr": false,
+          "page": 1,
+          "text": "Назначение платежа: полная оплата по договору."
+        }
+      ],
+      "fragments": 9,
+      "id": "payment",
+      "name": "payment.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "Платёжное поручение",
+      "unverified_raster_pages": []
+    }
+  ]
+}

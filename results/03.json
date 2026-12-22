@@ -1,0 +1,601 @@
+{
+  "status": "done",
+  "result": {
+    "calculations": [
+      {
+        "claimed": "3060.00",
+        "code": "budget_product",
+        "computed": "3060.00",
+        "delta": "0.00",
+        "label": "Стоимость позиции «Слойка с вишней»",
+        "matches": true,
+        "operands": [
+          "36",
+          "85.00"
+        ],
+        "operation": "product",
+        "sources": [
+          "budget:p1:r2:B2",
+          "budget:p1:r2:C2",
+          "budget:p1:r2:D2"
+        ]
+      },
+      {
+        "claimed": "2220.00",
+        "code": "budget_product",
+        "computed": "2220.00",
+        "delta": "0.00",
+        "label": "Стоимость позиции «Улитка с корицей»",
+        "matches": true,
+        "operands": [
+          "24",
+          "92.50"
+        ],
+        "operation": "product",
+        "sources": [
+          "budget:p1:r3:B3",
+          "budget:p1:r3:C3",
+          "budget:p1:r3:D3"
+        ]
+      },
+      {
+        "claimed": "960.00",
+        "code": "budget_product",
+        "computed": "960.00",
+        "delta": "0.00",
+        "label": "Стоимость позиции «Бриошь без начинки»",
+        "matches": true,
+        "operands": [
+          "15",
+          "64.00"
+        ],
+        "operation": "product",
+        "sources": [
+          "budget:p1:r4:B4",
+          "budget:p1:r4:C4",
+          "budget:p1:r4:D4"
+        ]
+      }
+    ],
+    "comparisons": [
+      {
+        "code": "budget_total",
+        "evidence": [
+          "budget:p1:r3:D3",
+          "budget:p1:r4:D4",
+          "budget:p1:r5:D5",
+          "budget:p1:r5:A5"
+        ],
+        "explanation": "Сумма позиций - 6 240,00 руб. В строке «Всего за партию» указано 6 420,00 руб. Разница составляет 180,00 руб. Из подписи неясно, входят ли в сумму все позиции.",
+        "source": "budget:p1:r2:D2",
+        "verdict": "manual"
+      },
+      {
+        "code": "application_ref",
+        "evidence": [
+          "specification:1:2",
+          "report:1:2"
+        ],
+        "explanation": "Номер заявки. заявка - 874, ТЗ - 874, отчёт - 874.",
+        "source": "application:1:2",
+        "verdict": "covered"
+      }
+    ],
+    "coverage": {
+      "by_code": {
+        "act_total": {
+          "not_applicable": 1
+        },
+        "application_ref": {
+          "passed": 1
+        },
+        "budget_product": {
+          "passed": 3
+        },
+        "budget_total": {
+          "manual": 1
+        },
+        "contract_ref": {
+          "not_applicable": 5
+        },
+        "contract_total": {
+          "not_applicable": 1
+        },
+        "invoice_total": {
+          "not_applicable": 1
+        },
+        "missing_act": {
+          "not_applicable": 1
+        },
+        "missing_invoice": {
+          "not_applicable": 1
+        },
+        "missing_payment": {
+          "not_applicable": 1
+        },
+        "missing_upd": {
+          "not_applicable": 1
+        },
+        "payment_ref": {
+          "not_applicable": 1
+        },
+        "payment_total": {
+          "not_applicable": 1
+        },
+        "photo_date": {
+          "not_applicable": 1
+        },
+        "report_total": {
+          "not_applicable": 1
+        },
+        "upd_total": {
+          "not_applicable": 1
+        }
+      },
+      "calculations": 3,
+      "confirmed": 0,
+      "covered": 1,
+      "documents": 4,
+      "manual": 1,
+      "not_applicable": 17,
+      "required": 12,
+      "reviewed": 5,
+      "unreviewed": [
+        "application:1:1",
+        "application:1:3",
+        "application:1:4",
+        "budget:p1:r5",
+        "specification:1:1",
+        "specification:1:3",
+        "specification:1:4"
+      ]
+    },
+    "execution": {
+      "source": "rules",
+      "steps": 22,
+      "tool_calls": 0
+    },
+    "findings": [
+      {
+        "code": "budget_total",
+        "confidence": "medium",
+        "explanation": "Сумма позиций - 6 240,00 руб. В строке «Всего за партию» указано 6 420,00 руб. Разница составляет 180,00 руб. Из подписи неясно, входят ли в сумму все позиции.",
+        "recommendation": "Сверьте состав суммы по оригиналу калькуляции.",
+        "severity": "medium",
+        "sources": [
+          "budget:p1:r2:D2",
+          "budget:p1:r3:D3",
+          "budget:p1:r4:D4",
+          "budget:p1:r5:D5",
+          "budget:p1:r5:A5"
+        ],
+        "type": "manual"
+      }
+    ],
+    "retrieval": {
+      "model": "multilingual-e5-small",
+      "rows": [
+        {
+          "candidates": [
+            "report:1:1",
+            "report:1:2"
+          ],
+          "source": "application:1:1"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:3"
+          ],
+          "source": "application:1:2"
+        },
+        {
+          "candidates": [
+            "report:1:3",
+            "report:1:1"
+          ],
+          "source": "application:1:3"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:3"
+          ],
+          "source": "application:1:4"
+        },
+        {
+          "candidates": [
+            "report:1:1",
+            "report:1:2"
+          ],
+          "source": "specification:1:1"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:1"
+          ],
+          "source": "specification:1:2"
+        },
+        {
+          "candidates": [
+            "report:1:3",
+            "report:1:4"
+          ],
+          "source": "specification:1:3"
+        },
+        {
+          "candidates": [
+            "report:1:3",
+            "report:1:2"
+          ],
+          "source": "specification:1:4"
+        }
+      ],
+      "status": "ready",
+      "truncated": []
+    },
+    "sum_observations": [
+      {
+        "caption": "Всего за партию",
+        "caption_source": "budget:p1:r5:A5",
+        "code": "budget_total",
+        "computed": "6240.00",
+        "delta": "180.00",
+        "last_amount": "6420.00",
+        "operands": [
+          "3060.00",
+          "2220.00",
+          "960.00"
+        ],
+        "operation": "sum",
+        "scope": "unverified",
+        "sources": [
+          "budget:p1:r2:D2",
+          "budget:p1:r3:D3",
+          "budget:p1:r4:D4",
+          "budget:p1:r5:D5"
+        ]
+      }
+    ]
+  },
+  "documents": [
+    {
+      "content": [
+        {
+          "id": "application:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Учебная калькуляция"
+        },
+        {
+          "id": "application:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": false,
+          "page": 1,
+          "text": "Заявка на утреннюю выпечку для кофейни у\nпарка\nЗаявка № 874 от 14.12.2026"
+        },
+        {
+          "id": "application:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": false,
+          "page": 1,
+          "text": "Просим поставить выпечку для утренней смены. Заказ включает\nтридцать шесть слоек с вишней, двадцать четыре улитки с корицей и\nпятнадцать бриошей без начинки."
+        },
+        {
+          "id": "application:1:4",
+          "location": "стр. 1, абзац 4",
+          "ocr": false,
+          "page": 1,
+          "text": "Срок поставки - 15 декабря 2026 года."
+        }
+      ],
+      "fragments": 4,
+      "id": "application",
+      "name": "application.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "Заявка",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "specification:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Учебная калькуляция"
+        },
+        {
+          "id": "specification:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": false,
+          "page": 1,
+          "text": "Техническое задание\nЗаявка № 874 от 14.12.2026"
+        },
+        {
+          "id": "specification:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": false,
+          "page": 1,
+          "text": "Подготовить утреннюю партию выпечки для кофейни у парка. В состав\nзаказа входят слойки с вишней, улитки с корицей и бриоши без начинки."
+        },
+        {
+          "id": "specification:1:4",
+          "location": "стр. 1, абзац 4",
+          "ocr": false,
+          "page": 1,
+          "text": "Передать выпечку до открытия кофейни 15 декабря 2026 года."
+        }
+      ],
+      "fragments": 4,
+      "id": "specification",
+      "name": "specification.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "Техническое задание",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "budget:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": true,
+          "page": 1,
+          "text": "Утренняя выпечка для кофейни у парка"
+        },
+        {
+          "id": "budget:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": true,
+          "page": 1,
+          "text": "Изделие                                                  Штук            аа        Стоимость\nСлойка с вишней                                       36                 85               3060\nУлитка с корицей                                       24               92,50              2 220\nБриошь без начинки                                 15                 64                960\nВсего за партию                                                                            6 420"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r1:A1",
+              "location": "стр. 1, сетка, строка 1, столбец 1 (пикс. 98,147 - 602,242)",
+              "ocr": true,
+              "page": 1,
+              "text": "Изделие"
+            },
+            {
+              "id": "budget:p1:r1:B1",
+              "location": "стр. 1, сетка, строка 1, столбец 2 (пикс. 604,147 - 793,242)",
+              "ocr": true,
+              "page": 1,
+              "text": "Штук"
+            },
+            {
+              "id": "budget:p1:r1:C1",
+              "location": "стр. 1, сетка, строка 1, столбец 3 (пикс. 794,147 - 983,242)",
+              "ocr": true,
+              "page": 1,
+              "text": "Цена за штуку"
+            },
+            {
+              "id": "budget:p1:r1:D1",
+              "location": "стр. 1, сетка, строка 1, столбец 4 (пикс. 985,147 - 1174,242)",
+              "ocr": true,
+              "page": 1,
+              "text": "Стоимость"
+            }
+          ],
+          "id": "budget:p1:r1",
+          "location": "стр. 1, сетка, строка 1",
+          "ocr": true,
+          "page": 1,
+          "text": "Изделие | Штук | Цена за штуку | Стоимость"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r2:A2",
+              "location": "стр. 1, сетка, строка 2, столбец 1 (пикс. 98,244 - 602,312)",
+              "ocr": true,
+              "page": 1,
+              "text": "Слойка с вишней"
+            },
+            {
+              "id": "budget:p1:r2:B2",
+              "location": "стр. 1, сетка, строка 2, столбец 2 (пикс. 604,244 - 793,312)",
+              "number": "36",
+              "ocr": true,
+              "page": 1,
+              "text": "36"
+            },
+            {
+              "id": "budget:p1:r2:C2",
+              "location": "стр. 1, сетка, строка 2, столбец 3 (пикс. 794,244 - 983,312)",
+              "number": "85",
+              "ocr": true,
+              "page": 1,
+              "text": "85"
+            },
+            {
+              "id": "budget:p1:r2:D2",
+              "location": "стр. 1, сетка, строка 2, столбец 4 (пикс. 985,244 - 1174,312)",
+              "number": "3060",
+              "ocr": true,
+              "page": 1,
+              "text": "3060"
+            }
+          ],
+          "id": "budget:p1:r2",
+          "location": "стр. 1, сетка, строка 2",
+          "ocr": true,
+          "page": 1,
+          "text": "Слойка с вишней | 36 | 85 | 3060"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r3:A3",
+              "location": "стр. 1, сетка, строка 3, столбец 1 (пикс. 98,314 - 602,380)",
+              "ocr": true,
+              "page": 1,
+              "text": "Улитка с корицей"
+            },
+            {
+              "id": "budget:p1:r3:B3",
+              "location": "стр. 1, сетка, строка 3, столбец 2 (пикс. 604,314 - 793,380)",
+              "number": "24",
+              "ocr": true,
+              "page": 1,
+              "text": "24"
+            },
+            {
+              "id": "budget:p1:r3:C3",
+              "location": "стр. 1, сетка, строка 3, столбец 3 (пикс. 794,314 - 983,380)",
+              "number": "92.50",
+              "ocr": true,
+              "page": 1,
+              "text": "92,50"
+            },
+            {
+              "id": "budget:p1:r3:D3",
+              "location": "стр. 1, сетка, строка 3, столбец 4 (пикс. 985,314 - 1174,380)",
+              "number": "2220",
+              "ocr": true,
+              "page": 1,
+              "text": "2220"
+            }
+          ],
+          "id": "budget:p1:r3",
+          "location": "стр. 1, сетка, строка 3",
+          "ocr": true,
+          "page": 1,
+          "text": "Улитка с корицей | 24 | 92,50 | 2220"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r4:A4",
+              "location": "стр. 1, сетка, строка 4, столбец 1 (пикс. 98,382 - 602,450)",
+              "ocr": true,
+              "page": 1,
+              "text": "Бриошь без начинки"
+            },
+            {
+              "id": "budget:p1:r4:B4",
+              "location": "стр. 1, сетка, строка 4, столбец 2 (пикс. 604,382 - 793,450)",
+              "number": "15",
+              "ocr": true,
+              "page": 1,
+              "text": "15"
+            },
+            {
+              "id": "budget:p1:r4:C4",
+              "location": "стр. 1, сетка, строка 4, столбец 3 (пикс. 794,382 - 983,450)",
+              "number": "64",
+              "ocr": true,
+              "page": 1,
+              "text": "64"
+            },
+            {
+              "id": "budget:p1:r4:D4",
+              "location": "стр. 1, сетка, строка 4, столбец 4 (пикс. 985,382 - 1174,450)",
+              "number": "960",
+              "ocr": true,
+              "page": 1,
+              "text": "960"
+            }
+          ],
+          "id": "budget:p1:r4",
+          "location": "стр. 1, сетка, строка 4",
+          "ocr": true,
+          "page": 1,
+          "text": "Бриошь без начинки | 15 | 64 | 960"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r5:A5",
+              "location": "стр. 1, сетка, строка 5, столбец 1 (пикс. 98,451 - 602,519)",
+              "ocr": true,
+              "page": 1,
+              "text": "Всего за партию"
+            },
+            {
+              "id": "budget:p1:r5:D5",
+              "location": "стр. 1, сетка, строка 5, столбец 4 (пикс. 985,451 - 1174,519)",
+              "number": "6420",
+              "ocr": true,
+              "page": 1,
+              "text": "6 420"
+            }
+          ],
+          "id": "budget:p1:r5",
+          "location": "стр. 1, сетка, строка 5",
+          "ocr": true,
+          "page": 1,
+          "text": "Всего за партию | 6 420"
+        }
+      ],
+      "fragments": 7,
+      "id": "budget",
+      "name": "budget.pdf",
+      "ocr_pages": [
+        1
+      ],
+      "ocr_sources": {
+        "1": "tesseract"
+      },
+      "pages": 1,
+      "raster_pages": [
+        1
+      ],
+      "role": "Калькуляция",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "report:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Учебная калькуляция"
+        },
+        {
+          "id": "report:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": false,
+          "page": 1,
+          "text": "Итоговый отчёт\nЗаявка № 874 от 14.12.2026"
+        },
+        {
+          "id": "report:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": false,
+          "page": 1,
+          "text": "15 декабря 2026 года в кофейню у парка до открытия передали тридцать\nшесть слоек с вишней, двадцать четыре улитки с корицей и пятнадцать\nбриошей без начинки."
+        },
+        {
+          "id": "report:1:4",
+          "location": "стр. 1, абзац 4",
+          "ocr": false,
+          "page": 1,
+          "text": "Кофейня приняла партию в полном объёме."
+        }
+      ],
+      "fragments": 4,
+      "id": "report",
+      "name": "report.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "Итоговый отчёт",
+      "unverified_raster_pages": []
+    }
+  ]
+}

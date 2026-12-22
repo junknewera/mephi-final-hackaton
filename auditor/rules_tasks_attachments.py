@@ -31,6 +31,12 @@ OPTIONAL = re.compile(
     r"\b(?:не (?:требу\w*|нуж\w*|обязател\w*|надо|следует)|необязател\w*|"
     r"при необходимости|по желанию|по возможности|факультативн\w*)\b"
 )
+FUTURE_DELIVERY = re.compile(
+    r"\b(?:(?:при|вы|ото|до)шл(?:ю|ем|ет|ют)|"
+    r"(?:отправ|направ|предостав|представ|достав|прикреп)(?:лю|им|ит|ят)|"
+    r"прилож(?:у|им|ит|ат)|переда(?:м|ст|дим|дут)|"
+    r"(?:при|вы|ото)слать|направить|отправить|предоставить|передать)\b"
+)
 TITLE_END = re.compile(
     r"\s+(?:(?:в|к) (?:[а-я]+ )?(?:отчет\w*|записк\w*|сводк\w*|приложени\w*|доклад\w*)|"
     r"в (?:целях|составе)|"
@@ -170,8 +176,12 @@ def attachment_mention(line):
     line = TITLE_PREFIX.sub("", line, count=1)
     if title := title_from(line, allow_quoted=True):
         return title
+    for match in FUTURE_DELIVERY.finditer(line):
+        if title := title_from(line[match.end() :], allow_quoted=True):
+            return title
     for match in re.finditer(
         r"\b(?:приложен\w*|приведен\w*|показан\w*|"
+        r"предоставлен\w*|направлен\w*|отправлен\w*|передан[аоы]?|"
         r"представлен\w*|включен\w*|отсутству\w*|нет)\s+",
         line,
     ):

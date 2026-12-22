@@ -1,0 +1,379 @@
+{
+  "base_sha": "e225f2aadca131c374816f26702d691270d670e9eb299068b50ece42f6c2066a",
+  "image": "sha256:0e59624e2fabd0e3f373e50b28c37baf90da84a8838a8c5e8b2dc4ef69be13ab",
+  "runtime": "Python 3.13.18, aarch64",
+  "expected_sha256": "e673d9ffa41d7010ef9e91228081f6524e20e3e529c11fcda84d67f840c40834",
+  "code_sha256": "80a684cc6cb4e377010e6d03ed34b2bdf0c8416ba2682a151a5facb7df0a9d82",
+  "packs_sha256": "648e0ad67c69b5d1aa7c55083e41d20793c896c9c4813cfea1ce49f4b7c4a8e0",
+  "elapsed_s": 2.859252121999816,
+  "extract_only": false,
+  "metrics": {
+    "tp": 15,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "rows": [
+    {
+      "id": "01",
+      "description": "Чистый комплект: акт, счёт и полная оплата",
+      "expected": [],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.13598111999999674,
+      "rules_s": 0.03745074799917347,
+      "actual": [],
+      "tp": [],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "02",
+      "description": "Чистый комплект: все четыре PDF, фото в последний день",
+      "expected": [],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.1481103610003629,
+      "rules_s": 0.01789028200073517,
+      "actual": [],
+      "tp": [],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "03",
+      "description": "В первой строке XLSX количество 5 вместо 4, сумма строки прежняя",
+      "expected": [
+        "budget_product"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.12899773900062428,
+      "rules_s": 0.019977427000412717,
+      "actual": [
+        "budget_product"
+      ],
+      "tp": [
+        "budget_product"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "04",
+      "description": "Первая строка XLSX увеличена на 4500 руб., заявленный итог прежний",
+      "expected": [
+        "budget_total"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.11833363999903668,
+      "rules_s": 0.020167313999991165,
+      "actual": [
+        "budget_total"
+      ],
+      "tp": [
+        "budget_total"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "05",
+      "description": "Сценарий № 5: растровый отчёт, фото 9 июня до начала работ",
+      "expected": [
+        "photo_date"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {
+        "report": {
+          "pages": [
+            1
+          ],
+          "ocr_fragments": 6,
+          "native_fragments": 0
+        }
+      },
+      "extraction_s": 0.6930726619993948,
+      "rules_s": 0.01968707600099151,
+      "actual": [
+        "photo_date"
+      ],
+      "tp": [
+        "photo_date"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "06",
+      "description": "Сценарий № 5 после исправления: фото 11 июня, растровое тело и текстовый колонтитул",
+      "expected": [],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {
+        "report": {
+          "pages": [
+            1
+          ],
+          "ocr_fragments": 6,
+          "native_fragments": 1
+        }
+      },
+      "extraction_s": 0.6606224170009227,
+      "rules_s": 0.019355319000169402,
+      "actual": [],
+      "tp": [],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "07",
+      "description": "Калькуляция внутренне верна, но её итог на 6000 руб. больше суммы договора",
+      "expected": [
+        "contract_total"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.10464884499924665,
+      "rules_s": 0.025196773000061512,
+      "actual": [
+        "contract_total"
+      ],
+      "tp": [
+        "contract_total"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "08",
+      "description": "В отчёте завышен итог и указан другой номер договора",
+      "expected": [
+        "contract_ref",
+        "report_total"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.10334374800004298,
+      "rules_s": 0.031741111999508576,
+      "actual": [
+        "contract_ref",
+        "report_total"
+      ],
+      "tp": [
+        "contract_ref",
+        "report_total"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "09",
+      "description": "В акте сумма на 3000 руб. ниже суммы договора",
+      "expected": [
+        "act_total"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.1144663680006488,
+      "rules_s": 0.01835114599998633,
+      "actual": [
+        "act_total"
+      ],
+      "tp": [
+        "act_total"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "10",
+      "description": "Счёт и платёж различаются с договором по сумме, в основании платежа другой номер счёта",
+      "expected": [
+        "invoice_total",
+        "payment_ref",
+        "payment_total"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.10055163499964692,
+      "rules_s": 0.01782304500011378,
+      "actual": [
+        "invoice_total",
+        "payment_ref",
+        "payment_total"
+      ],
+      "tp": [
+        "invoice_total",
+        "payment_ref",
+        "payment_total"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "11",
+      "description": "В УПД сумма на 2200 руб. выше суммы договора",
+      "expected": [
+        "upd_total"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.09417234200009261,
+      "rules_s": 0.020723643001474557,
+      "actual": [
+        "upd_total"
+      ],
+      "tp": [
+        "upd_total"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "12",
+      "description": "ТЗ требует акт, счёт, УПД и платёжное поручение, ни один из этих PDF не приложен",
+      "expected": [
+        "missing_act",
+        "missing_invoice",
+        "missing_payment",
+        "missing_upd"
+      ],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.02859333800006425,
+      "rules_s": 0.018349116000536014,
+      "actual": [
+        "missing_act",
+        "missing_invoice",
+        "missing_payment",
+        "missing_upd"
+      ],
+      "tp": [
+        "missing_act",
+        "missing_invoice",
+        "missing_payment",
+        "missing_upd"
+      ],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    },
+    {
+      "id": "13",
+      "description": "Платёж прямо обозначен как частичный, остаток оплачивается отдельно",
+      "expected": [],
+      "manual_expected": [
+        "payment_total"
+      ],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.09618969800067134,
+      "rules_s": 0.018980650000230526,
+      "actual": [],
+      "tp": [],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [
+        "payment_total"
+      ],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": [
+        {
+          "code": "payment_total",
+          "type": "manual",
+          "explanation": "Требуется ручная сверка по пункту «Платёжное поручение и сумма договора в заявке», поскольку в документе есть признаки частичного расчёта или отдельного этапа при сумме в документе 55 000,00 руб. и сумме договора 140 000,00 руб.",
+          "recommendation": "Сверить основание и график платежей с договором, при необходимости запросить подтверждение остатка.",
+          "severity": "medium",
+          "confidence": "medium",
+          "sources": [
+            "application:6",
+            "payment:1:7",
+            "payment:1:9",
+            "payment:1:10"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "14",
+      "description": "Чистый комплект: фото в первый день, первичка не требуется",
+      "expected": [],
+      "manual_expected": [],
+      "extraction_errors": [],
+      "ocr": {},
+      "extraction_s": 0.026221570999041433,
+      "rules_s": 0.01613833000010345,
+      "actual": [],
+      "tp": [],
+      "fp": [],
+      "fn": [],
+      "manual_actual": [],
+      "manual_extra": [],
+      "manual_missing": [],
+      "manual_details": []
+    }
+  ]
+}

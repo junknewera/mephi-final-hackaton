@@ -2,27 +2,75 @@
 
 import re
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import groupby
 
-from auditor.documents import Document
+from auditor.documents import NUMBER, Document
+from auditor.qwen_quantities import measurement_scope_issue
 from auditor.rules_attributes import WORD_DAYS, YEAR_TENS
+from auditor.rules_budget import REFERENCE_COLUMN, column_role
+from auditor.rules_conditions import condition_conflict
 from auditor.rules_core import Field, normalize, refs_for
 from auditor.rules_fields import fallback, period
+from auditor.rules_narrative import (
+    COUNT_SCOPE_REASON,
+    LOCATIVE,
+    PARALLEL,
+    WITH,
+    claim,
+    clause_claims,
+    derived_result,
+    differences,
+    different_count_context,
+    directional_ids,
+    emit,
+    identifiers_swapped,
+    order_issue,
+    review_measurements,
+    sequence_edges,
+)
 from auditor.rules_tasks_attachments import (
-    IDENTIFIER,
     OPTIONAL,
     attachment_mention,
     attachment_requirements,
 )
 from auditor.rules_tasks_extract import (
+    ACCESS_GROUP,
+    ACTION_MODIFIER,
     ACTION_PATTERN,
-    DENIED,
+    CARDINAL,
+    COMPLETED,
+    EDIT_ACTION,
+    EVENT_RESULT,
+    GRANT_EVENT,
+    GRANT_RESULT,
+    KNOWN_PASSIVE,
+    OPPOSITE,
+    PAST_OR_PLAN,
+    PERMIT,
+    PROHIBIT,
+    READ_ONLY,
+    RELATED_ACTIONS,
+    RIGHT,
     Work,
     WorkDate,
+    completion_issue,
+    counted_delivery,
+    customer_supply,
+    description_of,
+    different_identity,
     logical_lines,
+    named_people,
     object_stem,
+    permission_ending,
+    quantity_issue,
     read_works,
+    result_predicate,
+    same_day,
+    standalone_status,
+    without_status,
+    word_counts,
+    work_sentences,
 )
 
 FIELDS = {
@@ -31,19 +79,15 @@ FIELDS = {
     "deadline": ("task_deadline", "срок"),
     "completed": ("task_deadline", "дата выполнения"),
 }
-OPPOSITE = ({"mount", "unmount"}, {"create", "remove"}, {"launch", "remove"})
-RELATED_ACTIONS = (
-    {"create", "develop", "manufacture", "prepare"},
-    {"place", "replace", "update"},
-)
 ATTACHMENT_DENIED = re.compile(
     r"\bне (?:прилож\w*|предоставлен\w*|прикреп\w*|влож\w*|"
     r"включен\w*|представлен\w*|приведен\w*)\b"
     r"|(?:^|[,;] )\s*(?:нет|отсутству\w*)\b|\bотсутствует[.!]?$"
 )
 ATTACHMENT_CONTENT = re.compile(
-    r"\b[0-9]{1,4}[./-][0-9]{1,2}[./-][0-9]{2,4}\s+[0-9]{1,2}:[0-9]{2}\b"
-    r"|\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*(?:\||[-])"
+    r"(?:^|:\s*)[0-9]{1,4}[./-][0-9]{1,2}[./-][0-9]{2,4}\s+"
+    r"[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s+\w"
+    r"|\b[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*[|-]\s*\S"
     r"|\|[^|]+\|.*[0-9]|[0-9].*\|[^|]+\|"
     r"|(?:,\s*[а-я][а-я -]* [а-яa-z0-9-]*[0-9][а-яa-z0-9-]*){2}"
 )
@@ -84,9 +128,11 @@ def same_number(left, right):
 
 
 def similar_work(left, right):
-    if not (left.description and right.description):
+    if not (left.description and right.description) or different_identity(left, right):
         return False
     if left.actions != right.actions:
+        return False
+    if (left.objects or right.objects) and not related_work(left, right):
         return False
     if left.objects == right.objects:
         return bool(left.objects or left.actions)
@@ -100,17 +146,28 @@ def similar_work(left, right):
     )
 
 
+def matching_object(left, right):
+    return bool(
+        left.codes & right.codes or left.qualifiers & right.qualifiers
+    ) and similar_work(left, right)
+
+
 def related_work(left, right):
-    return bool(left.objects & right.objects)
+    # Quantities can be compared once the subject is known. Marked numbers
+    # remain usable as identifiers even when their value is purely numeric.
+    return bool(left.codes & right.codes) or any(
+        not term.isdecimal() for term in left.objects & right.objects
+    )
 
 
 def likely_renumbering(left, right):
-    shared = left.objects & right.objects
+    shared = {term for term in left.objects & right.objects if not term.isdecimal()}
     return bool(
         left.number
         and right.number
         and left.style != "position"
         and right.style != "position"
+        and not different_identity(left, right)
         and left.actions & right.actions
         and len(shared) >= 2
         and len(shared) * 2 >= min(len(left.objects), len(right.objects))
@@ -121,17 +178,17 @@ def opposed(left, right):
     return any(
         left.actions & pair
         and right.actions & pair
-        and left.actions & pair != right.actions & pair
+        and not left.actions & right.actions & pair
         for pair in OPPOSITE
     )
 
 
 LOCATION_CONTEXT = re.compile(r"\s+(?:в|на|у|около|возле|при)\s+")
 LEADING_CONTEXT = re.compile(r"^(?:в|на|у|около|возле|при|по|для)\s+")
-ACTION_MODIFIER = re.compile(r"[а-я]+(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ых|их|ого|его)")
 COORDINATED_ACTIONS = re.compile(r"[,;]|\b(?:и|затем|а также|после чего)\s+")
 REQUIRED_CLAUSE = re.compile(
-    r"^(?:(?:необходимо|нужно|следует|требуется)\s+)?[а-я]+(?:ть|ти|чь)\b"
+    r"^(?:(?:необходимо|нужно|следует|требуется)\s+)?"
+    rf"(?!{CARDINAL}\b)[а-я]+(?:ть|ти|чь)\b"
 )
 
 
@@ -169,16 +226,26 @@ def object_phrase(work, actions):
 def scope_uncertainty(left, right, *, check_partial=False):
     if not same_number(left, right):
         return None
-    expected_ids, actual_ids = (work_identifiers(work) for work in (left, right))
+    expected_ids, actual_ids = left.codes, right.codes
     if expected_ids - actual_ids and actual_ids - expected_ids:
         expected = ", ".join(sorted(expected_ids)).upper()
         actual = ", ".join(sorted(actual_ids)).upper()
         return f"Внутренние идентификаторы различаются ({expected} и {actual})."
+    if different_identity(left, right):
+        return "При совпадающем номере задачи различаются реквизиты объекта."
+    if "transfer" in left.actions and named_people(left.description) - named_people(
+        right.description
+    ):
+        return "Не подтверждено совпадение получателя."
     continuations = [
-        Work(text, (ref,), "prose")
+        item
         for quote, ref in right.details
-        if not DENIED.search(text := normalize(quote))
+        if not (item := Work(normalize(quote), (ref,), "prose")).status
     ]
+    if reason := quantity_issue(
+        word_counts(left.description), word_counts(right.description), right.objects
+    ):
+        return reason
     common_actions = left.actions & right.actions
     left_object, left_procedure = object_phrase(left, common_actions)
     right_object, right_procedure = object_phrase(right, common_actions)
@@ -242,16 +309,6 @@ def scope_uncertainty(left, right, *, check_partial=False):
     return None
 
 
-def work_identifiers(work):
-    # The description is already separated from the task number, dates and
-    # time fields. An ordinary quantity is not an identifier.
-    values = (
-        item["marked"] or item["mixed"]
-        for item in IDENTIFIER.finditer(work.description)
-    )
-    return {value for value in values if any(char.isdigit() for char in value)}
-
-
 def deduplicate(result, works, role):
     distinct = []
     for work in works:
@@ -265,6 +322,7 @@ def deduplicate(result, works, role):
                 and not item.number
                 and not work.number
                 and item.description == work.description
+                and item.qualifiers == work.qualifiers
                 and item.category.value == work.category.value
                 and item.completed.value == work.completed.value
                 and item.hours.value == work.hours.value
@@ -280,7 +338,7 @@ def deduplicate(result, works, role):
                 similar_work(first, work)
                 or not (first.description and work.description)
             )
-            and first.denied == work.denied
+            and first.status == work.status
         ):
             # One record can have a table row and a narrative description.
             if first.description:
@@ -304,7 +362,7 @@ def deduplicate(result, works, role):
                 and getattr(first, field).value != getattr(work, field).value
                 for field in FIELDS
             )
-            or first.denied != work.denied
+            or first.status != work.status
         ):
             # Incompatible copies establish a duplicate without providing a
             # reliable value for downstream comparisons.
@@ -336,10 +394,31 @@ def pair_works(expected, actual):
     """Match only reciprocal unique candidates, preferring explicit identifiers."""
     left, right = dict(enumerate(expected)), dict(enumerate(actual))
     pairs = []
-    for candidate in (same_number, similar_work, likely_renumbering):
+    for candidate in (same_number, matching_object, similar_work, likely_renumbering):
         by_left, by_right = defaultdict(list), defaultdict(list)
         for i, planned in left.items():
+            # Do not let a similar action on another date consume a stage
+            # with a local result, including one reporting the opposite action.
+            local = [
+                j
+                for j, done in right.items()
+                if candidate is not same_number
+                and same_day(planned.day, done.day)
+                and planned.objects
+                and planned.objects == done.objects
+                and not different_identity(planned, done)
+                and (similar_work(planned, done) or opposed(planned, done))
+            ]
             for j, done in right.items():
+                if local and j not in local:
+                    continue
+                if (
+                    done.denied
+                    and planned.number
+                    and done.number
+                    and not same_number(planned, done)
+                ):
+                    continue
                 if candidate(planned, done):
                     by_left[i].append(j)
                     by_right[j].append(i)
@@ -349,16 +428,38 @@ def pair_works(expected, actual):
     return pairs, list(left.values()), list(right.values())
 
 
-def compare_value(result, code, title, expected, actual, left, right, *, latest=False):
-    if not (expected.refs and actual.refs):
+def compare_value(result, name, expected, actual, left, right, seen, *, latest=False):
+    if (
+        not (expected.refs and actual.refs)
+        or not (expected or expected.issue)
+        or not (actual or actual.issue)
+        or not set(expected.refs).isdisjoint(actual.refs)
+    ):
         return
+    code, title = FIELDS[name]
+    key = (
+        code,
+        name,
+        expected.value,
+        actual.value,
+        actual.refs,
+        expected.issue,
+        actual.issue,
+        latest,
+        right.number.value,
+    )
+    if key in seen:
+        return
+    seen.add(key)
+    if latest:
+        title = "срок по плану и дата выполнения"
     refs = refs_for(expected, actual)
     if expected.issue or actual.issue:
         finding(
             result,
             code,
             "manual",
-            f"Несколько значений поля «{title}» для {label(left)}.",
+            f"Несколько значений поля «{title}» для {label(left or right)}.",
             refs,
             "Уточнить значение по указанным фрагментам.",
         )
@@ -371,8 +472,9 @@ def compare_value(result, code, title, expected, actual, left, right, *, latest=
     else:
         matches = before == after
         planned, reported = str(before), str(after)
+    prefix = f"{label(left)}. " if left else ""
     message = (
-        f"{label(left)}. {title.capitalize()} по исходным данным - {planned}, "
+        f"{prefix}{title.capitalize()} по исходным данным - {planned}, "
         f"в отчёте по позиции {label(right)} - {reported}."
     )
     if matches:
@@ -386,6 +488,276 @@ def compare_value(result, code, title, expected, actual, left, right, *, latest=
 def scope_review(reviews, work, message, reason, refs):
     key = (work.style == "position", work.number.value)
     reviews[key].append((message, reason, refs))
+
+
+def supports_scope(left, right):
+    if not set(left.refs).isdisjoint(right.refs):
+        return False
+    if customer_supply(left.description) or customer_supply(right.description):
+        return False
+    if not left.number and len(left.codes) > 1 and not left.codes <= right.codes:
+        return False
+    nominal = right.objects <= left.objects
+    if not nominal and (marker := COMPLETED.search(right.description)):
+        # A progress modifier or a later independent clause need not belong
+        # to the subject of the completion predicate.
+        subject = Work(without_status(right.description[: marker.start()]), (), "prose")
+        nominal = subject.actions == left.actions and subject.objects == left.objects
+    if not (
+        right.status_quote
+        or right.completed
+        and right.style == "table"
+        or result_predicate(right.description, nominal=nominal)
+    ):
+        return False
+    if named_people(left.description) - named_people(right.description):
+        return False
+    if (
+        "export" in left.actions
+        and (required := EXPORT_FORMAT.search(left.description))
+        and (required[1] or required[2]) not in right.objects
+    ):
+        return False
+    # A partial action vocabulary can make an entire request look identical
+    # to its first clause. Leave such prose to the per-predicate comparison.
+    parts = COORDINATED_ACTIONS.split(left.description)
+    if not left.number and len(parts) > 1 and right.objects < left.objects:
+        return False
+    commands = [
+        word
+        for part in parts
+        for word in part.split()
+        if REQUIRED_CLAUSE.fullmatch(word)
+    ]
+    if (
+        not left.number
+        and len(commands) > 1
+        and (
+            any(REQUIRED_CLAUSE.fullmatch(part.strip()) for part in parts)
+            or not all(ACTION_PATTERN.fullmatch(verb) for verb in commands)
+            or left.codes != right.codes
+        )
+    ):
+        return False
+    counts = word_counts(left.description)
+    if counts and quantity_issue(counts, word_counts(right.description), right.objects):
+        return False
+    # A shortened handover may need a preceding result sentence. A nominal
+    # heading alone is never confirmation of a completed transfer.
+    if counts and counted_delivery(left.description):
+        return left.objects <= right.objects and any(
+            KNOWN_PASSIVE.fullmatch(word) or PAST_OR_PLAN.fullmatch(word)
+            for word in right.description.split()
+        )
+    return True
+
+
+def work_claims(work, role):
+    rows = [
+        (work.description, work.refs),
+        *((text, (ref,)) for text, ref in work.details),
+    ]
+    previous = None
+    for index, (text, refs) in enumerate(rows):
+        sentence = normalize(text).strip(" .!?;")
+        items, complete = clause_claims(
+            PARALLEL.split(sentence), refs, role, antecedent=previous
+        )
+        previous = None
+        for item in items:
+            previous = replace(
+                item,
+                sentence=sentence,
+                group=refs if complete else (),
+                sentence_index=index,
+            )
+            yield previous
+
+
+def numbered_predicates(left, right):
+    """Task numbers locate the row. The individual predicate owns its polarity and IDs."""
+    multiple = len(left.codes) > 1
+    numbered = same_number(left, right)
+    if different_identity(left, right) or not numbered and not multiple:
+        return None
+    edges = sequence_edges(left.description)
+    if (
+        not multiple
+        and not edges
+        and not any(
+            re.search(r"\bне\b", normalize(text))
+            for text in [
+                left.description,
+                right.description,
+                *(quote for quote, _ in right.details),
+            ]
+        )
+    ):
+        return None
+    planned = list(work_claims(left, "specification"))
+    reported = list(work_claims(right, "report"))
+    if multiple:
+        for request in planned:
+            if request.denied or request.uncertain or len(request.codes) < 2:
+                continue
+            candidates = [
+                item
+                for item in reported
+                if request.action == item.action
+                and request.codes == item.codes
+                and (request.objects - request.codes) == (item.objects - item.codes)
+            ]
+            if len(candidates) == 1:
+                (item,) = candidates
+                if not (item.uncertain or item.denied) and identifiers_swapped(
+                    request, item
+                ):
+                    return (
+                        "conflict",
+                        f"В требовании «{request.text}» и отчёте «{item.text}» изменена привязка номеров к объектам операции.",
+                        item.refs,
+                    )
+            if (
+                numbered
+                and directional_ids(request)
+                and not any(map(directional_ids, candidates))
+            ):
+                return (
+                    "manual",
+                    "Не подтверждена роль каждого номера в операции.",
+                    [ref for item in reported for ref in item.refs],
+                )
+    if not numbered:
+        return None
+    confirmed = set()
+    positions = []
+    evidence = []
+    for request in planned:
+        matches = []
+        for j, item in enumerate(reported):
+            if (
+                request.action != item.action
+                or request.objects != item.objects
+                or different_identity(request, item)
+                or request.uncertain
+                or item.uncertain
+                or identifiers_swapped(request, item)
+            ):
+                continue
+            if request.denied != item.denied:
+                return (
+                    "conflict",
+                    f"Для «{request.text}» в отчёте указано «{item.text}». Различается статус выполнения.",
+                    item.refs,
+                )
+            if not (request.denied or item.denied):
+                confirmed.update(
+                    (request.action, request.objects, code)
+                    for code in request.codes & item.codes
+                )
+                evidence.extend(item.refs)
+                if request.codes <= item.codes:
+                    matches.append(j)
+        if len(matches) == 1:
+            positions.extend(matches)
+    if edges and len(planned) == len(set(positions)) == len(
+        PARALLEL.split(left.description)
+    ):
+        matched = [reported[j] for j in positions]
+        replies = list(dict.fromkeys(item.sentence for item in matched))
+        if issue := order_issue(edges, matched, positions, replies):
+            return (*issue, evidence)
+    if multiple:
+        required = {
+            (item.action, item.objects, code) for item in planned for code in item.codes
+        }
+        missing = left.codes - {code for _, _, code in confirmed}
+        missing = missing.union(code for _, _, code in required - confirmed)
+        if missing:
+            ids = ", ".join(sorted(missing)).upper()
+            return (
+                "manual",
+                f"Не подтверждены действия для идентификаторов {ids}.",
+                [ref for item in reported for ref in item.refs],
+            )
+        return "covered", "", evidence
+    return None
+
+
+def table_readings(work):
+    """Keep the original values and compare only within a named property."""
+    readings = defaultdict(list)
+    for title, title_ref, value, ref in work.attributes:
+        label = normalize(title)
+        role, dimension = column_role(label)
+        if (
+            REFERENCE_COLUMN.search(label)
+            or role in {"price", "amount", "money", "invalid"}
+            or dimension == "hours"
+            or not re.search(r"\d", value)
+        ):
+            continue
+        # A bare number is evidence only if the column supplies a unit or the
+        # matching field on the other side is explicitly dimensioned.
+        reading = value if measurement_scope_issue(value, "") == "manual" else None
+        if number := NUMBER.match(value):
+            unit = re.search(r"(?:^|[, (\[]+)([^, ()\[\]]+)[)\]]?$", title)
+            if (
+                unit
+                and measurement_scope_issue(implied := f"{number[0]} {unit[1]}", "")
+                == "manual"
+            ):
+                label = normalize(title[: unit.start()])
+                if number.end() == len(value):
+                    reading = implied
+                elif measurement_scope_issue(implied, value) == "manual":
+                    # The column and cell disagree even before comparing documents.
+                    reading = ""
+        readings[label].append((reading, f"«{title}» — «{value}»", title_ref, ref))
+    return readings
+
+
+def compare_readings(result, left, right, refs, message):
+    expected, actual = table_readings(left), table_readings(right)
+    rows = []
+    issues = []
+    for label in dict.fromkeys([*expected, *actual]):
+        planned, reported = expected[label], actual[label]
+        cells = planned + reported
+        if all(value is None for value, *_ in cells):
+            continue
+        rows.extend(cells)
+        if (
+            len(planned) != 1
+            or len(reported) != 1
+            or not planned[0][0]
+            or not reported[0][0]
+            or measurement_scope_issue(planned[0][0], reported[0][0]) == "manual"
+        ):
+            issues.extend(cells)
+    selected = issues or rows
+    if issues:
+        # Price, dates and identifiers have their own comparisons and evidence.
+        refs = [work.quote[1] if work.quote else work.refs[0] for work in (left, right)]
+    sources = list(
+        dict.fromkeys(
+            [*refs, *(ref for _, _, header, cell in selected for ref in (header, cell))]
+        )
+    )
+    if selected:
+        quotes = ", ".join(quote for _, quote, _, _ in selected)
+        message += f" Значения в таблицах - {quotes}."
+    if issues:
+        finding(
+            result,
+            "task_scope",
+            "manual",
+            message + " Совпадение величин по столбцам не подтверждено.",
+            sources,
+            "Сверить значения и единицы измерения в указанных ячейках.",
+        )
+    else:
+        result.compare("task_scope", "covered", message, sources)
 
 
 def compare_pair(
@@ -407,18 +779,59 @@ def compare_pair(
                 work_refs(left, right, fields=(left.number, right.number)),
                 "Сверить номер задачи в исходном документе и отчёте.",
             )
-        denied = negative_evidence(left, right)
-        if denied:
-            excerpt, source = denied
+        if conflict := condition_conflict(left, right):
+            explanation, sources = conflict
+            result.conflict(
+                "task_scope",
+                explanation,
+                sources,
+                "Сверить состав результата и условия отбора с заданием.",
+            )
+            return
+        attribute = attribute_status(left, right)
+        if attribute == "match":
+            attribute = "manual"
+        if same_number(left, right) and WITH.search(left.description):
+            for quote, ref in right.details:
+                status = attribute_status(left, Work(normalize(quote), (ref,), "prose"))
+                if status:
+                    refs = list(dict.fromkeys([*refs, ref]))
+                    message += f" В отчёте также сказано «{quote.strip(' .')}»."
+                    if status == "conflict" or not attribute:
+                        attribute = status
+        if attribute == "conflict":
+            result.conflict(
+                "task_scope",
+                message + " Состав объекта противоречит требованию.",
+                refs,
+                "Сверить состав объекта по указанным источникам.",
+            )
+            return
+        if issue := incomplete_evidence(left, right):
+            kind, excerpt, sources = issue
             planned_excerpt, plan_source = left.quote or (
                 left.description,
                 left.refs[0],
             )
-            result.conflict(
+            reported = (
+                f"для работы {label(right, right.quote[0])}"
+                if right.status_quote and right.quote
+                else "по этой работе"
+            )
+            evidence = [plan_source]
+            if left.qualifiers:
+                evidence.extend(left.refs)
+            if right.qualifiers or right.status_quote:
+                evidence.extend(right.refs)
+            evidence.extend(sources)
+            finding(
+                result,
                 "task_scope",
+                kind,
                 f"Требование по работе {label(left, planned_excerpt)}. "
-                f"В отчёте по этой работе сказано «{excerpt.strip().rstrip('.')}».",
-                list(dict.fromkeys([plan_source, source])),
+                f"В отчёте {reported} сказано «{excerpt.strip().rstrip('.')}»."
+                + (" Полное выполнение не подтверждено." if kind == "manual" else ""),
+                list(dict.fromkeys(evidence)),
                 "Уточнить статус работы и приложить подтверждение её выполнения.",
             )
             return
@@ -432,13 +845,59 @@ def compare_pair(
             return
         if check_scope_constraints(result, left, right, message):
             return
-        if reason := scope_uncertainty(left, right, check_partial=True):
+        detail = numbered_predicates(left, right)
+        if detail:
+            kind, reason, additional = detail
+            refs = list(dict.fromkeys([*refs, *additional]))
+            if kind == "conflict":
+                result.conflict(
+                    "task_scope",
+                    message + " " + reason,
+                    refs,
+                    "Сверить выполнение указанной операции.",
+                )
+                return
+        if attribute == "manual":
+            scope_review(
+                reviews,
+                left,
+                message,
+                "Сообщение о детали не подтверждает все требования к основному объекту.",
+                refs,
+            )
+        elif detail and detail[0] == "manual":
+            scope_review(reviews, left, message, detail[1], refs)
+        elif reason := scope_uncertainty(left, right, check_partial=True):
             scope_review(reviews, left, message, reason, refs)
-        elif similar_work(left, right) and not left.denied and allow_coverage:
-            result.compare("task_scope", "covered", message, refs)
-    if left.denied or right.denied or opposed(left, right):
+        elif (
+            allow_coverage
+            and attribute != "defer"
+            and not left.denied
+            and similar_work(left, right)
+            and supports_scope(left, right)
+        ):
+            source = left.quote[0] if left.quote else left.description
+            report = right.quote[0] if right.quote else right.description
+            original = f"Исходная работа {label(left, source)}, в отчёте {label(right, report)}."
+            if word_counts(left.description) and different_count_context(
+                source, claim(right.description, right.refs, "report")
+            ):
+                emit(
+                    result,
+                    "task_scope",
+                    "manual",
+                    original + " " + COUNT_SCOPE_REASON,
+                    refs,
+                    report,
+                )
+            elif not review_measurements(result, source, report, refs, original):
+                if left.attributes or right.attributes:
+                    compare_readings(result, left, right, refs, original)
+                else:
+                    result.compare("task_scope", "covered", message, refs)
+    if left.denied or right.status or opposed(left, right):
         return
-    for name, (code, title) in FIELDS.items():
+    for name in FIELDS:
         expected = getattr(left, name)
         actual = (
             right.completed
@@ -446,21 +905,7 @@ def compare_pair(
             else getattr(right, name)
         )
         latest = name == "deadline" and actual is right.completed
-        dedup = (
-            code,
-            name,
-            expected.value,
-            actual.value,
-            actual.refs,
-            expected.issue,
-            actual.issue,
-        )
-        if dedup in seen or not (expected.refs and actual.refs):
-            continue
-        seen.add(dedup)
-        if latest:
-            title = "срок по плану и дата выполнения"
-        compare_value(result, code, title, expected, actual, left, right, latest=latest)
+        compare_value(result, name, expected, actual, left, right, seen, latest=latest)
 
 
 def can_infer_absence(document):
@@ -476,8 +921,9 @@ def has_numbered(works):
 def compare_unmatched(
     result, unmatched, unpaired, all_counterparts, other_document, *, extra=False
 ):
+    mentions = None
     for work in unmatched:
-        if work.denied:
+        if work.denied or extra and work.status:
             continue
         related = [
             item
@@ -499,6 +945,44 @@ def compare_unmatched(
             and not any(work.actions & item.actions for item in all_counterparts)
             and any(item.actions for item in all_counterparts)
         )
+        if not related and clearer_ordinal and other_document:
+            candidates = [
+                item
+                for item in unpaired
+                if not (work.codes or item.codes or item.number or item.status)
+                and not opposed(work, item)
+                and derived_result(work.description, item.description)
+            ]
+            if candidates:
+                quotes = ", ".join(
+                    label(item, item.quote[0] if item.quote else None)
+                    for item in candidates
+                )
+                finding(
+                    result,
+                    "task_scope",
+                    "manual",
+                    f"Для работы {label(work)} найден возможный результат {quotes}. Требуется сверить предмет действия.",
+                    work_refs(work, *candidates),
+                    "Сопоставить предмет и результат работы с исходной позицией.",
+                )
+                continue
+            # A noun phrase without a recognized predicate is evidence of a
+            # mention, but cannot by itself confirm performance.
+            if mentions is None:
+                mentions = [
+                    item
+                    for line, ref in logical_lines(other_document)
+                    for text in work_sentences(line, other_document.role)
+                    if not (
+                        item := Work(description_of(normalize(text)), (ref,), "prose")
+                    ).actions
+                ]
+            related = [
+                item
+                for item in mentions
+                if related_work(work, item) and not different_identity(work, item)
+            ]
         outside_area = extra and is_outside_area(work, all_counterparts)
         certain = (
             not related and (closed_list or clearer_ordinal) or outside_area
@@ -541,26 +1025,70 @@ def compare_unmatched(
             )
 
 
-def check_application_ref(result, application, report):
-    values = [
-        {field.value: field for field in fields} for fields in (application, report)
-    ]
-    expected, actual = values
-    if not expected or not actual:
-        return
-    refs = refs_for(*expected.values(), *actual.values())
-    numbers = [
-        " / ".join(sorted(number.upper() for number in group)) for group in values
-    ]
-    message = (
-        f"Номер заявки в исходном документе - {numbers[0]}, в отчёте - {numbers[1]}."
+def check_application_ref(result, application, specification, report):
+    groups, disputed, different = result.reference_groups(
+        "application_ref",
+        "Номер заявки",
+        {"заявка": application, "ТЗ": specification, "отчёт": report},
     )
-    if set(expected) == set(actual) and len(expected) == 1:
-        result.compare("application_ref", "covered", message, refs)
-    elif len(expected) == len(actual) == 1:
-        result.conflict(
-            "application_ref", message, refs, "Сверить номер заявки в отчёте."
+    if len(groups) < 2 or (disputed and not different):
+        return
+    if different:
+        groups = {role: g for role, g in groups.items() if role in different}
+    if all(g.single for g in groups.values()):
+        if len({g.single.value for g in groups.values()}) > 1:
+            native = {
+                g.single.value
+                for g in groups.values()
+                if g.single.refs[-1] not in result.ocr_refs
+            }
+            groups = {
+                role: g
+                for role, g in groups.items()
+                if g.single.value not in native
+                or g.single.refs[-1] not in result.ocr_refs
+            }
+        if not different and result.review_ocr_reference(
+            "application_ref", "Номер заявки", [g.single for g in groups.values()]
+        ):
+            return
+    if (
+        different
+        and "заявка" in groups
+        and "ТЗ" in groups
+        and (groups["заявка"].numbers.keys() == groups["ТЗ"].numbers.keys())
+    ):
+        preferred = result.number_proofs(groups, ("заявка", "ТЗ"))
+        if preferred == groups["заявка"].numbers:
+            del groups["ТЗ"]
+        elif preferred == groups["ТЗ"].numbers:
+            del groups["заявка"]
+    refs = refs_for(*(g.support for g in groups.values()))
+    if len(refs) < 2:
+        return
+    message = (
+        "Номер заявки. "
+        + ", ".join(
+            f"{role} - {' / '.join(sorted(number.upper() for number in group.numbers))}"
+            for role, group in groups.items()
         )
+        + "."
+    )
+    if different:
+        result.conflict(
+            "application_ref",
+            message,
+            refs,
+            "Сверить номер заявки в указанных документах.",
+        )
+    elif all(g.single for g in groups.values()):
+        if report:
+            result.compare(
+                "application_ref",
+                "covered",
+                message,
+                refs_for(*(g.coverage for g in groups.values())),
+            )
     else:
         finding(
             result,
@@ -579,7 +1107,7 @@ def check_period(result, specification, actual, seen):
     start, end = window.value
     for work in actual:
         completed = work.completed
-        if not completed or work.denied:
+        if not completed or work.status:
             continue
         value = completed.value
         # Work without an explicit year can cross a year boundary.
@@ -654,7 +1182,8 @@ def attachment_checks(sources, report_lines):
                 denied.append(ref)
                 continue
             mentions.append(ref)
-            if not complete_title or ATTACHMENT_DENIED.search(line):
+            # A status in an event column describes the event, not the attachment.
+            if not complete_title or completion_issue(line.partition("|")[0]):
                 continue
             pattern = DIAGRAM_CONTENT if title.kind == "visual" else ATTACHMENT_CONTENT
             for position in range(index, min(index + 4, len(report_lines))):
@@ -665,7 +1194,9 @@ def attachment_checks(sources, report_lines):
                     and (ATTACHMENT_SECTION.match(record) or report_titles[position])
                 ):
                     break
-                if pattern.search(record):
+                if pattern.search(record) and not completion_issue(
+                    record.partition("|")[0]
+                ):
                     confirmed.extend((ref, record_ref))
                     break
         yield title, requirements, mentions, confirmed, denied
@@ -738,17 +1269,79 @@ def check_attachments(result, sources, report):
             )
 
 
-def negative_evidence(left, right):
+def different_subject(left, right):
+    return bool(
+        different_identity(left, right)
+        or left.actions
+        and right.actions
+        and left.actions.isdisjoint(right.actions)
+        or left.objects
+        and right.objects
+        and left.objects.isdisjoint(right.objects)
+    )
+
+
+def attribute_status(left, right):
+    """Distinguish a predicate about a component from one about its host."""
+    if (
+        left.denied
+        or not (
+            WITH.search(left.description) or LOCATIVE.search(" " + right.description)
+        )
+        or different_identity(left, right)
+    ):
+        return None
+    plan = claim(left.description, left.refs, "specification")
+    fact = claim(right.description, right.refs, "report")
+    if not plan or not fact or plan.action != fact.action:
+        return None
+    if plan.objects == fact.objects:
+        if fact.review_polarity and any(
+            key.startswith("условие ") for key, _, _ in differences(plan, fact)
+        ):
+            # Prose is reconciled with a possible second plan source downstream.
+            return "defer" if left.style == right.style == "prose" else "conflict"
+    elif fact.context and plan.objects.isdisjoint(fact.objects):
+        keys = {"условие " + word for word in fact.objects}
+        signs = {value for key, value in plan.conditions if key in keys}
+        if plan.objects == fact.context:
+            if (
+                len(signs) == len(fact.objects) == 1
+                and fact.review_polarity is not None
+            ):
+                return (
+                    "conflict" if ("без" in signs) == fact.review_polarity else "match"
+                )
+            return "manual"
+        if signs:
+            return "manual"
+    return None
+
+
+def incomplete_evidence(left, right):
     if left.denied:
         return None
-    if right.denied:
-        return right.status_quote or right.quote or (right.description, right.refs[0])
-    for quote, ref in right.details:
+    if right.status:
+        if attribute_status(left, right):
+            return None
+        quote, ref = (
+            right.status_quote or right.quote or (right.description, right.refs[0])
+        )
+        if different_subject(left, right) and not standalone_status(right.description):
+            return "manual", quote, (ref,)
+        return right.status, quote, (ref,)
+    for quote, sources in wrapped_statements(
+        right.details, permissions=True, join_lowercase=False
+    ):
         text = normalize(quote)
-        if DENIED.search(text):
-            detail = Work(text, (ref,), "prose")
-            if left.actions & detail.actions or left.objects & detail.objects:
-                return quote, ref
+        if status := completion_issue(text):
+            detail = Work(text, sources, "prose")
+            if attribute_status(left, detail):
+                continue
+            if not different_subject(left, detail) and (
+                left.actions & detail.actions or left.objects & detail.objects
+            ):
+                return status, quote, sources
     return None
 
 
@@ -771,11 +1364,191 @@ ORDINAL_BEFORE_FLOOR = re.compile(
 )
 FLOOR_LABEL = re.compile(r"\s*(?:[:№]\s*)?([0-9]+)\b")
 DIRECTION = re.compile(r"\b(?:влево|налево|вправо|направо)\b")
-DESTINATION = re.compile(r"\bк ([а-я]+)\b")
-READ_ONLY = re.compile(
-    r"\bтолько (?:для )?чтени\w*\b|\bредактирован\w*[^.!?]* запрещен\w*\b"
+DESTINATION = re.compile(r"\bк\s+")
+EDIT_GRANTED = re.compile(
+    rf"\b(?:{RIGHT}|доступ\w*|{PERMIT})\b[^.!?]*\b{EDIT_ACTION}\b"
+    rf"|\b{EDIT_ACTION}\b[^.!?]*\b{PERMIT}\b"
 )
-EDIT_GRANTED = re.compile(r"\b(?:права?|доступ)[^.!?]*\bредактирован\w*\b")
+ACCESS_RECIPIENT = re.compile(
+    rf"(?:^\s*(?:(?:[а-я]+(?:ть|ти)|{PROHIBIT}) )?|{GRANT_RESULT.pattern} )"
+    r"([а-я-]+(?:ам|ям))\b"
+)
+ACCESS_CONTEXT = re.compile(rf"\b(?:доступ\w*|{RIGHT}|{EDIT_ACTION}|чтени\w*)\b")
+GRANTED_NOUN = re.compile(
+    r"(?:[а-я-]+(?:ые|ие|ое|ее|ый|ий|ой) )?(?:прав[ао]|правом|правами|доступ)\b"
+)
+ACCESS_BOUNDARY = re.compile(
+    rf"\b(?:{GRANT_RESULT.pattern}|{EVENT_RESULT.pattern}|{PROHIBIT}|{EDIT_ACTION}|{RIGHT}|доступ\w*|был[аио]?"
+    r"|только|без|не|для|с|в|на)\b"
+)
+ACCESS_MODIFIER = re.compile(r"(?:ых|их|ые|ие|ого|его|ую|юю|ой|ый|ая|яя|ое|ее)$")
+
+
+def wrapped_statements(lines, *, permissions=False, join_lowercase=True):
+    """Reassemble wrapped clauses while retaining each contributing line."""
+    pending = ""
+    refs = []
+    for text, ref in lines:
+        text = text.strip()
+        if not text:
+            continue
+        if pending and (
+            pending.endswith((".", "!", "?", ";"))
+            or not (join_lowercase and text[0].islower())
+            and not (permissions and permission_ending(pending, text))
+        ):
+            yield pending, tuple(dict.fromkeys(refs))
+            pending, refs = "", []
+        pending = f"{pending} {text}".lstrip()
+        refs.append(ref)
+    if pending:
+        yield pending, tuple(dict.fromkeys(refs))
+
+
+@dataclass(frozen=True)
+class AccessTarget:
+    resource: tuple[str, ...]
+    subject: tuple[str, ...] = ()
+
+    def restricts(self, actual):
+        if not self.resource or not actual.resource:
+            return False
+        if self.subject:
+            return self == actual
+        return self.resource in (actual.resource, actual.subject + actual.resource)
+
+
+def access_words(text):
+    phrase = ACCESS_BOUNDARY.split(text, maxsplit=1)[0]
+    return re.findall(r"[\w-]+", phrase)
+
+
+def access_stems(words):
+    stems = []
+    for word in words:
+        stem = object_stem(re.sub(r"и[июе]$", "ия", word))
+        # Genitive plural adjective endings and a fleeting vowel in -ок.
+        stems.append(re.sub(r"(?<=[а-я]{3})(?:о(?=к$)|[ыи]х$)", "", stem))
+    return tuple(stems)
+
+
+def access_resource(text):
+    if match := re.search(r"\bдоступ\w* к |\bв |^на ", text):
+        return access_stems(access_words(text[match.end() :]))
+    return ()
+
+
+def access_target(text, resource):
+    edit = re.search(rf"\b{EDIT_ACTION}\b", text)
+    if not edit:
+        return AccessTarget(resource)
+    tail = text[edit.end() :]
+    tokens = access_words(tail)
+    # Unqualified data means the contents of the resource as a whole.
+    if tokens and tokens[0] in {"данные", "данных"}:
+        tokens = tokens[1:]
+    words = access_stems(tokens)
+    head = next(
+        (i for i, word in enumerate(tokens) if not ACCESS_MODIFIER.search(word)),
+        len(tokens),
+    )
+    # A local complement can name a different container from the access clause.
+    if location := re.search(r"\b(?:в|на) ", tail):
+        resource = access_stems(access_words(tail[location.end() :]))
+    elif resource and words == resource:
+        return AccessTarget(resource)
+    elif (
+        resource
+        and head < len(words) - len(resource)
+        and words[-len(resource) :] == resource
+    ):
+        words = words[: -len(resource)]
+    elif head + 1 < len(tokens) and tokens[head + 1].endswith(
+        ("а", "я", "ов", "ев", "ей", "и", "ы", "ого", "его", "ой")
+    ):
+        # A genitive names the parent. Keep the governed noun as well.
+        words, resource = words[: head + 1], words[head + 1 :]
+    elif words and (
+        not resource
+        or not tokens[-1].endswith(("ей", "ов", "ий", "ок", "ек", "ых", "ые", "ы", "и"))
+    ):
+        return AccessTarget(words)
+    return AccessTarget(resource, words)
+
+
+def grants_editing(scope, resource):
+    permission = EDIT_GRANTED.search(scope)
+    if not permission or READ_ONLY.search(scope):
+        return False
+    if resource and re.match(r"с прав(?:ом|ами) ", scope):
+        return True
+    if GRANT_EVENT.match(scope) and (event := EVENT_RESULT.search(scope)):
+        return permission_ending(scope[: event.start()].strip(), scope[event.start() :])
+    for grant in GRANT_RESULT.finditer(scope):
+        if re.fullmatch(PERMIT, grant[0]):
+            return True
+        # When the predicate comes first, its object must be the permission
+        # itself. A review of permissions can also be assigned.
+        if grant.start() < permission.start():
+            if GRANTED_NOUN.match(scope[grant.end() :].strip()):
+                return True
+        elif GRANTED_NOUN.match(scope, permission.start()):
+            return True
+    return False
+
+
+def access_conditions(work, *, granted):
+    """Keep an unqualified permission with its nearest explicit access target."""
+    resource, origin = (), ()
+    group, group_refs = None, ()
+    first = work.quote or (work.description, work.refs[0])
+    for text, refs in wrapped_statements([first, *work.details], permissions=True):
+        for clause in re.split(rf"[,;]|\s+и\s+(?!{EDIT_ACTION})", normalize(text)):
+            scope = clause.strip()
+            parties = list(ACCESS_GROUP.finditer(scope))
+            if len(parties) > 1 or not parties and not ACCESS_CONTEXT.search(scope):
+                group, group_refs, resource, origin = None, (), (), ()
+                continue
+            previous = group
+            if parties:
+                party = parties[0]
+                if (
+                    party[0].startswith("группы ")
+                    and not scope[: party.start()].endswith("для ")
+                    or granted
+                    and party[0].startswith(("группа ", "эта группа "))
+                    and GRANT_RESULT.search(scope)
+                    and not re.search(r"\b(?:получил[аио]?|наделена)\b", scope)
+                ):
+                    group, group_refs, resource, origin = None, (), (), ()
+                    continue
+                if party["name"]:
+                    group, group_refs = party["name"].strip('«»"'), refs
+                elif not group:
+                    continue
+                scope = normalize(ACCESS_GROUP.sub(" ", clause))
+            elif recipient := ACCESS_RECIPIENT.search(clause):
+                group, group_refs = recipient[1], refs
+                scope = normalize(
+                    clause[: recipient.start(1)] + clause[recipient.end(1) :]
+                )
+            if previous and previous != group:
+                resource, origin = (), ()
+            if explicit := access_resource(scope):
+                resource, origin = explicit, refs
+            if granted:
+                if (
+                    not grants_editing(scope, resource)
+                    or re.search(r"\?|\b(?:без|не|нет|отсутству\w*)\b", clause)
+                    or completion_issue(clause)
+                ):
+                    continue
+            elif not READ_ONLY.search(scope) or re.search(
+                rf"\bне (?:только|{PROHIBIT})\b", scope
+            ):
+                continue
+            target = access_target(scope, resource)
+            yield group, target, clause.strip(" ."), (*group_refs, *origin, *refs)
 
 
 def floor_numbers(text):
@@ -831,11 +1604,19 @@ def direction_by_destination(work):
     directions = defaultdict(dict)
     for sentence, ref in [(work.description, work.refs[0]), *work.details]:
         for clause in normalize(sentence).split(","):
-            direction = DIRECTION.findall(clause)
-            destination = DESTINATION.findall(clause)
+            direction = list(DIRECTION.finditer(clause))
+            destination = list(DESTINATION.finditer(clause))
             if len(direction) == len(destination) == 1:
-                side = "влево" if "лев" in direction[0] else "вправо"
-                directions[destination[0]][side] = ref
+                turn, start = direction[0], destination[0].end()
+                target = (
+                    clause[start : turn.start()]
+                    if start < turn.start()
+                    else clause[start:]
+                )
+                target = re.split(r"\s+долж\w*\s+", target, maxsplit=1)[0].strip(" .:-")
+                if target:
+                    side = "влево" if "лев" in turn[0] else "вправо"
+                    directions[target][side] = ref
     return {
         target: next(iter(values.items()))
         for target, values in directions.items()
@@ -868,15 +1649,21 @@ def check_scope_constraints(result, left, right, message):
             "Сверить направления указателей с заданием.",
         )
         return True
-    grant = EDIT_GRANTED.search(right.description)
-    if grant and not DENIED.search(right.description) and same_number(left, right):
-        for text, ref in [(left.description, left.refs[0]), *left.details]:
-            if READ_ONLY.search(normalize(text)):
+    if same_number(left, right) and not different_identity(left, right):
+        for group, target, limit, sources in access_conditions(left, granted=False):
+            for recipient, actual, grant, refs in access_conditions(
+                right, granted=True
+            ):
+                if (group and group != recipient) or not target.restricts(actual):
+                    continue
                 result.conflict(
                     "task_scope",
-                    message
-                    + " В отчёте указано право редактирования при доступе только для чтения.",
-                    list(dict.fromkeys([ref, *right.refs])),
+                    f"В задаче № {left.number.value.upper()} указано «{limit}», в отчёте «{grant}». Разрешено редактирование при установленном ограничении.",
+                    list(
+                        dict.fromkeys(
+                            [*left.number.refs, *sources, *right.number.refs, *refs]
+                        )
+                    ),
                     "Сверить выданные права с ограничением в задании.",
                 )
                 return True
@@ -884,12 +1671,16 @@ def check_scope_constraints(result, left, right, message):
 
 
 def check_standalone_deadlines(result, requirements, actual, seen):
+    grouped = defaultdict(list)
     for target, deadline in requirements:
+        grouped[target, deadline.value].append(deadline)
+    for (target, _), fields in grouped.items():
+        deadline = replace(fields[0], refs=tuple(refs_for(*fields)))
         evidence = [
             work
             for work in actual
             if work.completed
-            and not work.denied
+            and not work.status
             and (
                 not target
                 or target in work.actions
@@ -901,53 +1692,110 @@ def check_standalone_deadlines(result, requirements, actual, seen):
         ]
         if len(evidence) == 1 and (target or len(actual) == 1):
             work = evidence[0]
-            compare_pair(
+            compare_value(
                 result,
-                replace(work, deadline=deadline, completed=Field()),
+                "deadline",
+                deadline,
+                work.completed,
+                None,
                 work,
-                reviews=None,
-                scope=False,
-                seen=seen,
+                seen,
+                latest=True,
             )
 
 
 FILE_FORMAT = r"(csv|xlsx?|tsv|json|xml|pdf|docx|jpe?g|png|mp4)"
+EXPORT = re.compile(r"\b(?:выгруз\w*|экспорт\w*)\b")
 EXPORT_FORMAT = re.compile(
-    rf"\b(?:выгруз\w*|экспорт\w*|книг\w*|файл\w*)[^.!?\n]{{0,100}}?"
-    rf"\b(?:в формате|формата|формат|в виде) {FILE_FORMAT}\b"
+    rf"\b(?:(?:в формате|формата|формат|в виде) ([a-z][a-z0-9]+)|в {FILE_FORMAT})\b"
 )
 
 
-def check_deliverables(result, specification, report):
-    plan = list(attachment_lines(specification, split=False))
-    required_formats = {
-        match[1]: ref
-        for line, ref, _ in plan
-        if re.search(r"\b(?:выгруз\w*|экспорт\w*)\b", line)
-        if (match := EXPORT_FORMAT.search(line))
-    }
-    if len(required_formats) == 1 and report is not None:
-        reported_formats = {}
-        context = False
-        for line, ref in logical_lines(report):
+def export_formats(document):
+    if not document:
+        return {}
+    found = {}
+    operations = 0
+    for _, parts in groupby(document.fragments, key=lambda part: part.page):
+        context = None
+        rows = (
+            (sentence, part.id)
+            for part in parts
+            for line in part.text.splitlines()
+            for sentence in work_sentences(line, document.role)
+        )
+        for line, refs in wrapped_statements(rows):
             line = normalize(line)
-            is_export = bool(re.search(r"\b(?:выгруз\w*|экспорт\w*)\b", line))
-            if (is_export or context) and (match := EXPORT_FORMAT.search(line)):
-                reported_formats[match[1]] = ref
-            context = is_export
+            operations += len(EXPORT.findall(line))
+            if document.role == "report" and (
+                completion_issue(line) or re.search(r"\bне\b", line)
+            ):
+                context = None
+                continue
+            if operation := EXPORT.search(line):
+                line = line.split(",", 1)[0]
+                if (
+                    operation.start() >= len(line)
+                    or document.role == "report"
+                    and not (
+                        result_predicate(line)
+                        or any(
+                            KNOWN_PASSIVE.fullmatch(word)
+                            for word in re.findall(r"[а-я]+", line)
+                        )
+                    )
+                ):
+                    context = None
+                    continue
+                tail = line[operation.end() :]
+                subject = EXPORT_FORMAT.sub("", tail).strip(" .")
+                if document.role == "report":
+                    subject = " ".join(
+                        word
+                        for word in subject.split()
+                        if not KNOWN_PASSIVE.fullmatch(word)
+                    )
+                if not subject and KNOWN_PASSIVE.fullmatch(operation[0]):
+                    subject = line[: operation.start()]
+                objects = Work(subject, refs, "prose").objects
+                context = line, refs, objects
+                line = tail
+            elif context:
+                previous, origin, objects = context
+                context = None
+                if not (
+                    re.match(r"^он[аои]?\b", line)
+                    or (pronoun := re.match(r"^эт(?:от|а|о|и) (\w+)\b", line))
+                    and pronoun[1] in previous.split()
+                ):
+                    continue
+                refs = tuple(dict.fromkeys((*origin, *refs)))
+            else:
+                continue
+            for match in EXPORT_FORMAT.finditer(line):
+                found[match[1] or match[2]] = refs, objects
+    return found if operations == 1 else {}
+
+
+def check_deliverables(result, specification, report):
+    required_formats = export_formats(specification)
+    if len(required_formats) == 1 and report is not None:
+        reported_formats = export_formats(report)
         if len(reported_formats) == 1:
-            ((wanted, source),) = required_formats.items()
-            ((found, evidence),) = reported_formats.items()
+            ((wanted, (source, planned)),) = required_formats.items()
+            ((found, (evidence, actual)),) = reported_formats.items()
+            if planned and actual and planned.isdisjoint(actual):
+                return
             message = f"ТЗ требует формат выгрузки {wanted.upper()}, в отчёте указан {found.upper()}."
             if wanted != found:
                 result.conflict(
                     "task_scope",
                     message,
-                    [source, evidence],
+                    [*source, *evidence],
                     "Сверить формат файла с заданием.",
                 )
             else:
-                result.compare("task_scope", "covered", message, [source, evidence])
+                result.compare("task_scope", "covered", message, [*source, *evidence])
 
 
 ENTRY_SCOPE = re.compile(r"\bкажд\w*\s+(?:строк\w*|запис\w*|позици\w*|пункт\w*)\b")
@@ -1214,7 +2062,7 @@ def check_tasks(result, documents: dict[str, Document]) -> None:
     required = read_works(specification)
     reported = read_works(report)
     check_application_ref(
-        result, planned.applications or required.applications, reported.applications
+        result, planned.applications, required.applications, reported.applications
     )
 
     plan = deduplicate(result, planned.works, "Заявка")

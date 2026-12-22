@@ -1,0 +1,20 @@
+{
+  "offline": {
+    "found": 65,
+    "errors": 140,
+    "source": 215,
+    "manual": 22,
+    "n": 180,
+    "median": 5.217,
+    "p95": 11.908
+  },
+  "qwen": {
+    "found": 73,
+    "errors": 140,
+    "source": 247,
+    "manual": 24,
+    "n": 180,
+    "median": 6.944,
+    "p95": 10.792
+  }
+}

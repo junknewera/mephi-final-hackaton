@@ -84,6 +84,28 @@ main.shell { padding-block: clamp(20px, 3.2vh, 38px) 36px; }
 .intake-heading h1 { font-size: clamp(1.8rem, 3.1vw, 2.26rem); font-weight: 740; line-height: 1.2; letter-spacing: -.034em; }
 .intake-heading p { margin-top: 5px; font-size: 1.12rem; color: var(--muted); }
 #upload { --pad: 26px; padding: var(--pad) var(--pad) 16px; box-shadow: 0 2px 6px #14392d04; }
+.package-picker {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 4px;
+  border: 0;
+  background: var(--soft);
+  border-radius: 11px;
+}
+#setup .package-picker label {
+  align-items: center;
+  padding: 7px 15px;
+  min-height: 38px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+#setup .package-picker input { margin: 0; }
+#setup .package-picker label:has(:checked) { background: white; border-color: var(--accent); color: var(--accent); }
+#archive-note { margin-bottom: 12px; }
 #drop-zone {
   display: flex;
   flex-direction: column;
@@ -118,7 +140,7 @@ main.shell { padding-block: clamp(20px, 3.2vh, 38px) 36px; }
 #setup #requirements svg { width: 24px; height: 26px; color: var(--accent); }
 #requirements .complete { border-color: #9dcfc0; background: #f2fbf7; }
 #requirements li:not(.complete) .tick { display: none; }
-.doc-format, .file-format {
+.file-format {
   padding: 3px 8px;
   border-radius: 6px;
   color: #364452;
@@ -155,6 +177,7 @@ main.shell { padding-block: clamp(20px, 3.2vh, 38px) 36px; }
 #example-settings label, #example-qwen-note { margin: 0 14px 12px; }
 
 .has-files #drop-zone { flex-direction: row; justify-content: space-between; padding: 10px 14px; }
+.has-files #bulk-hint { text-align: left; }
 .has-files .checklist:has(#requirements[hidden]) { margin-block: 12px; }
 .has-files #pick-set { min-width: auto; background: white; color: var(--accent); border: 1px solid #87bdb0; min-height: 40px; padding-inline: 14px; font-size: .97rem; }
 .has-files #pick-set:hover { background: var(--green-light); }
@@ -162,7 +185,7 @@ main.shell { padding-block: clamp(20px, 3.2vh, 38px) 36px; }
 #clear-set { font-size: .9rem; }
 #file-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(210px, 32%) 40px;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 32%) 40px;
   gap: 6px 14px;
   align-items: center;
   border-bottom: 1px solid var(--line);
@@ -306,7 +329,9 @@ dialog footer { border-top: 1px solid var(--line); padding: 11px 19px; }
   .toolbar { min-height: 54px; }
   .intake-heading { margin-bottom: 15px; }
   .intake-heading h1 { font-size: 2rem; }
+  .intake-heading p { display: none; }
   #upload { --pad: 21px; padding-bottom: 12px; }
+  .package-picker { margin-bottom: 10px; }
   #drop-zone { padding: 16px; gap: 7px; }
   .papers { height: 87px; }
   .checklist { margin-block: 16px; }
@@ -314,6 +339,9 @@ dialog footer { border-top: 1px solid var(--line); padding: 11px 19px; }
   #requirements li { min-height: 48px; padding-block: 9px; }
   #show-examples { margin-top: 8px; }
   #upload-actions { margin-bottom: -12px; }
+}
+@media (min-width: 801px) {
+  #requirements:has(li:nth-child(3):last-child) { grid-template-columns: 1fr 1.15fr 1.35fr; }
 }
 @media (max-width: 900px) {
   .shell { width: calc(100% - 40px); }
@@ -324,7 +352,6 @@ dialog footer { border-top: 1px solid var(--line); padding: 11px 19px; }
   .work-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   #requirements { grid-template-columns: 1fr; gap: 7px; }
   #requirements li { min-height: 43px; padding-block: 7px; font-size: .94rem; }
-  .doc-format { margin-left: auto; font-size: .76rem; }
   .toolbar { min-height: 54px; }
   .brand { gap: 7px; font-size: 1rem; }
   .brand svg { width: 23px; height: 26px; }
@@ -333,6 +360,7 @@ dialog footer { border-top: 1px solid var(--line); padding: 11px 19px; }
   .view-switch { font-size: .87rem; padding-inline: 10px; }
   .toolbar:has(#switch-view:not([hidden])) #local-mode { display: none; }
   .has-files #drop-zone { flex-direction: column; padding: 10px; gap: 6px; }
+  .has-files #bulk-hint { text-align: center; }
   #file-list li { grid-template-columns: minmax(0, 1fr) 40px; gap: 4px 8px; }
   #file-list li { padding-block: 5px; }
   #file-list button { grid-column: 2; grid-row: 1; }
@@ -350,16 +378,17 @@ dialog footer { border-top: 1px solid var(--line); padding: 11px 19px; }
   .view-switch { font-size: .8rem; max-width: 45%; }
   .intake-heading { margin-bottom: 14px; }
   .intake-heading h1 { font-size: 1.65rem; }
-  .intake-heading p { font-size: .96rem; }
-  #setup:has(.has-files) .intake-heading p { display: none; }
+  .intake-heading p { display: none; }
   #setup:has(.has-files) .intake-heading { margin-bottom: 8px; }
   #upload { --pad: 12px; padding-bottom: 10px; }
-  #drop-zone { padding: 14px 6px; gap: 8px; }
-  .papers { height: 75px; }
+  .package-picker { margin-bottom: 10px; }
+  #setup .package-picker label { padding: 6px 8px; gap: 6px; font-size: .88rem; }
+  #drop-zone { padding: 10px 6px; gap: 6px; }
+  .papers { height: 65px; }
   #drop-zone h2 { font-size: 1.13rem; }
   #pick-set { min-width: 180px; }
   #setup .hint { font-size: .83rem; }
-  .checklist { margin-block: 14px; }
+  .checklist { margin-block: 11px; }
   #requirements { margin-block: 9px; }
   #setup h2 { font-size: 1rem; }
   #setup #requirements svg { width: 19px; height: 22px; }

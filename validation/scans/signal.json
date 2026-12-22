@@ -1,0 +1,26 @@
+{
+  "offline": {
+    "missed": 62,
+    "reported": 62,
+    "allManual": 135,
+    "cleanDocs": 75,
+    "cleanManual": 55,
+    "silentDoc": 0,
+    "withErrors": 105,
+    "noMath": 43,
+    "partial": 8,
+    "sums": 11
+  },
+  "qwen": {
+    "missed": 53,
+    "reported": 53,
+    "allManual": 125,
+    "cleanDocs": 75,
+    "cleanManual": 49,
+    "silentDoc": 0,
+    "withErrors": 105,
+    "noMath": 32,
+    "partial": 9,
+    "sums": 12
+  }
+}

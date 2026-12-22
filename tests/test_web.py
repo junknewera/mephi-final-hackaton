@@ -9,11 +9,10 @@ from threading import Event, Thread
 from time import monotonic, sleep
 from unittest.mock import patch
 
-from test_documents import LONG_FOOTER, demo_with_long_footer
-
 from auditor.agent import AuditError, AuditInterrupted, Qwen
 from auditor.documents import Document, Fragment, command
 from auditor.web import DEMO_NAMES, DEMO_ROOT, EXAMPLE_NAMES, EXAMPLES, create_app
+from tests.test_documents import LONG_FOOTER, demo_with_long_footer, mixed_pdf
 
 
 def example_upload(variant="sample", mode="qwen"):
@@ -24,6 +23,10 @@ def example_upload(variant="sample", mode="qwen"):
             for role, name in EXAMPLE_NAMES.items()
         },
     }
+
+
+def upload_files(*roles, size=1, suffix=".pdf"):
+    return {role: (io.BytesIO(b"x" * size), role + suffix) for role in roles}
 
 
 def wait_for_job(client, path):
@@ -37,31 +40,15 @@ def wait_for_job(client, path):
     raise AssertionError("Аудит не завершился")
 
 
-def native_calls(calls):
-    return {
-        "tool_calls": [
-            {
-                "id": f"test-{index}",
-                "function": {
-                    "name": name,
-                    "arguments": args if isinstance(args, str) else json.dumps(args),
-                },
-            }
-            for index, (name, args) in enumerate(calls)
-        ]
-    }
-
-
 @contextmanager
-def local_model(respond, timeout=360):
+def local_model(respond, timeout: float = 360):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            calls = respond(payload["messages"])
-            if isinstance(calls, int):
-                self.send_error(calls)
+            message = respond(payload["messages"])
+            if isinstance(message, int):
+                self.send_error(message)
                 return
-            message = native_calls(calls)
             body = json.dumps({"choices": [{"message": message}]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -81,7 +68,6 @@ def local_model(respond, timeout=360):
         try:
             yield lambda: Qwen(
                 f"http://127.0.0.1:{server.server_port}/v1",
-                max_steps=4,
                 timeout=timeout,
             )
         finally:
@@ -136,18 +122,103 @@ class WebTests(unittest.TestCase):
             400,
         )
 
-    def test_pdf_in_specification_slot_names_role_and_format(self):
-        data = example_upload()
-        data["specification"] = (
-            io.BytesIO(data["report"][0].getvalue()),
-            "Договор 1.pdf",
+    def test_rejects_mixed_incomplete_and_duplicate_uploads(self):
+        archive = ("contract", "financial", "report")
+        for roles in (
+            ("contract", "report"),
+            ("financial", "report"),
+            ("contract", "financial"),
+            (*archive, "budget"),
+            (*EXAMPLE_NAMES, "financial"),
+            (*EXAMPLE_NAMES, "unknown"),
+            (*archive, "unknown"),
+        ):
+            with self.subTest(roles=roles):
+                reply = self.client.post("/api/jobs", data=upload_files(*roles))
+                self.assertEqual(reply.status_code, 400)
+        for role in ("financial", "act"):
+            data = upload_files(*archive, "act")
+            data[role] = [data[role], (io.BytesIO(b"y"), "second.docx")]
+            self.assertEqual(self.client.post("/api/jobs", data=data).status_code, 400)
+
+    def test_archive_and_primary_files_exclude_qwen(self):
+        for roles in (("contract", "financial", "report"), (*EXAMPLE_NAMES, "upd")):
+            data = dict(upload_files(*roles), mode="qwen")
+            reply = self.client.post("/api/jobs", data=data)
+            self.assertEqual(reply.status_code, 400)
+            self.assertIn("Qwen", reply.json["error"])
+
+    def test_invalid_file_names_role_and_formats(self):
+        for roles, role, label in (
+            (EXAMPLE_NAMES, "specification", "Техническое задание"),
+            (("contract", "financial", "report"), "financial", "Финансовый отчёт"),
+            (("contract", "financial", "report"), "report", "Содержательный отчёт"),
+            ((*EXAMPLE_NAMES, "payment"), "payment", "Платёжное поручение"),
+        ):
+            for name in ("bad.pdf.zip", "file", ".pdf"):
+                with self.subTest(role=role, name=name):
+                    data = upload_files(*roles)
+                    data[role] = (io.BytesIO(b"x"), name)
+                    reply = self.client.post("/api/jobs", data=data)
+                    self.assertEqual(reply.status_code, 400)
+                    for part in (label, ".pdf", ".docx", ".xlsx"):
+                        self.assertIn(part, reply.json["error"])
+
+    def test_file_and_total_upload_limits(self):
+        from auditor.web import MAX_FILE, MAX_UPLOAD
+
+        self.assertEqual(MAX_FILE, 20 * 1024**2)
+        self.assertEqual(MAX_UPLOAD, 96 * 1024**2)
+        with patch("auditor.web.MAX_FILE", 4), patch("auditor.web.MAX_UPLOAD", 12):
+            for size, extra, status in ((0, (), 400), (5, (), 413), (4, ("act",), 413)):
+                data = upload_files(
+                    "contract", "financial", "report", *extra, size=size
+                )
+                reply = self.client.post("/api/jobs", data=data)
+                self.assertEqual(reply.status_code, status)
+            data = upload_files(*EXAMPLE_NAMES, size=4)
+            self.assertEqual(self.client.post("/api/jobs", data=data).status_code, 413)
+            data = upload_files("contract", "financial", "report", size=4)
+            reply = self.client.post("/api/jobs", data=data)
+            self.assertEqual(reply.status_code, 202)
+            wait_for_job(self.client, f"/api/jobs/{reply.json['id']}")
+
+    @patch("auditor.web.load_document")
+    def test_all_formats_and_archive_dispatch(self, load):
+        load.side_effect = lambda role, name, data, **kwargs: Document(
+            role, name, [Fragment(f"{role}:1", "абзац 1", "Текст")]
         )
-        response = self.client.post("/api/jobs", data=data)
-        self.assertEqual(response.status_code, 400)
-        payload = response.json
-        assert isinstance(payload, dict)
-        for part in ("техническое задание", ".docx", "архив"):
-            self.assertIn(part, payload["error"].lower())
+        primary = ("act", "invoice", "upd", "payment")
+        self.assertEqual(set(DEMO_NAMES), {*EXAMPLE_NAMES, *primary})
+        result = {"execution": {"source": "rules"}}
+        with (
+            patch("auditor.archive.run_archive", return_value=result) as archive,
+            patch("auditor.rules.run_rules", return_value=result) as rules,
+        ):
+            for suffix in (".PDF", ".docx", ".Xlsx"):
+                for is_archive in (False, True):
+                    roles = (
+                        ("contract", "financial", "report")
+                        if is_archive
+                        else EXAMPLE_NAMES
+                    )
+                    data = upload_files(*roles, *primary, suffix=suffix)
+                    reply = self.client.post("/api/jobs", data=data)
+                    self.assertEqual(reply.status_code, 202, reply.json)
+                    path = f"/api/jobs/{reply.json['id']}"
+                    state = wait_for_job(self.client, path)
+                    self.assertEqual(state["status"], "done")
+                    self.assertEqual(
+                        {doc["id"] for doc in state["documents"]}, set(data)
+                    )
+                    self.assertEqual(load.call_count, len(data))
+                    for call in load.call_args_list:
+                        self.assertIs(call.kwargs.get("archive", False), is_archive)
+                    (archive if is_archive else rules).assert_called_once()
+                    (rules if is_archive else archive).assert_not_called()
+                    load.reset_mock()
+                    rules.reset_mock()
+                    archive.reset_mock()
 
     def test_external_page_cannot_submit(self):
         reply = self.client.post(
@@ -187,6 +258,35 @@ class WebIntegrationTests(unittest.TestCase):
         assert isinstance(payload, dict)
         path = f"/api/jobs/{payload['id']}"
         return path, wait_for_job(client, path)
+
+    def test_archive_keeps_distinct_originals_and_marks_unread_images(self):
+        client = create_app().test_client()
+        originals = {
+            role: mixed_pdf(page_two=role.encode())
+            for role in ("contract", "financial", "report")
+        }
+        data = {role: (io.BytesIO(pdf), "1.PDF") for role, pdf in originals.items()}
+        path, state = self.start(client, data)
+        self.assertEqual(state["status"], "done", state.get("error"))
+        self.assertEqual(state["result"]["execution"]["source"], "rules")
+        self.assertIn("частич", state["result"]["execution"]["reason"].lower())
+        self.assertEqual({doc["id"] for doc in state["documents"]}, set(originals))
+        for doc in state["documents"]:
+            self.assertEqual(doc["name"], "1.PDF")
+            self.assertEqual(doc["unverified_raster_pages"], [1])
+            with client.get(f"{path}/documents/{doc['id']}") as response:
+                self.assertEqual(response.data, originals[doc["id"]])
+        self.assertEqual(client.get(f"{path}/result.json").json, state)
+
+    def test_pdf_specification_uses_standard_rules(self):
+        client = create_app().test_client()
+        data = example_upload(mode="rules")
+        data["specification"] = (io.BytesIO(mixed_pdf()), "ТЗ.pdf")
+        _, state = self.start(client, data)
+        self.assertEqual(state["status"], "done", state.get("error"))
+        docs = {doc["id"]: doc for doc in state["documents"]}
+        self.assertEqual(set(docs), set(EXAMPLE_NAMES))
+        self.assertEqual(docs["specification"]["ocr_pages"], [1])
 
     def test_examples_match_ordinary_uploads_in_both_rules_modes(self):
         def unexpected_model():
@@ -245,6 +345,8 @@ class WebIntegrationTests(unittest.TestCase):
             client = create_app(factory).test_client()
             _, state = self.start(client, example_upload())
         self.assertEqual(state["status"], "done", state)
+        report = next(doc for doc in state["documents"] if doc["id"] == "report")
+        self.assertEqual(report["ocr_pages"], [1])
         result = state["result"]
         self.assertEqual(result["execution"]["source"], "qwen")
         self.assertTrue(
@@ -261,49 +363,28 @@ class WebIntegrationTests(unittest.TestCase):
         )
 
     def respond(self, messages):
-        if messages[-1]["role"] == "user":
-            return [("read_document", {"document": role}) for role in EXAMPLE_NAMES]
-        report = json.loads(messages[-1]["content"])
-        self.assertEqual(report["ocr_pages"], [1])
-        specification = next(
-            json.loads(message["content"])
-            for message in messages
-            if message["role"] == "tool"
-            and message["name"] == "read_document"
-            and json.loads(message["content"])["id"] == "specification"
-        )
-        return [
-            (
-                "search_document",
-                {"document": "report", "queries": ["выгрузка журнала"]},
-            ),
-            (
-                "compare",
-                {
-                    "items": [
-                        {"source": ref, "verdict": "context", "evidence": []}
-                        for ref in (
-                            "application:1",
-                            "application:2",
-                            "specification:1",
-                            "specification:2",
-                        )
-                    ]
-                    + [
-                        {
-                            "source": "specification:3",
-                            "verdict": "missing",
-                            "source_quote": specification["content"][-1]["text"],
-                            "evidence": [],
-                        }
-                    ]
-                },
-            ),
-            ("finish", {}),
-        ]
+        data = json.loads(messages[-1]["content"])
+        if "sources" in data:
+            answer = {
+                "action": "compare",
+                "items": [
+                    {"source": row["id"], "verdict": "missing", "evidence": []}
+                    for row in data["sources"]
+                ],
+            }
+        elif "source" in data:
+            answer = {
+                "status": "insufficient",
+                "actual": "",
+                "gap": "Нет подтверждения",
+                "evidence": [],
+            }
+        else:
+            answer = {key: {"kind": "context", "obligation": ""} for key in data}
+        return {"content": json.dumps(answer)}
 
     def scripted_model(self):
-        return lambda messages: native_calls(self.respond(messages))
+        return self.respond
 
     def test_explicit_qwen_example_runs_semantic_audit(self):
         client = create_app(self.scripted_model).test_client()

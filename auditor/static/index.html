@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Аудит отчётности</title>
-  <link rel="stylesheet" href="/static/style.css?v=mec2">
-  <link rel="stylesheet" href="/static/results.css?v=mec2">
-  <script src="/static/app.js?v=mec2" defer></script>
-  <script src="/static/results.js?v=mec2" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=mec3">
+  <link rel="stylesheet" href="/static/results.css?v=mec3">
+  <script src="/static/app.js?v=mec4" defer></script>
+  <script src="/static/results.js?v=mec4" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -30,7 +30,7 @@
     <section id="setup" aria-labelledby="setup-title">
       <header class="intake-heading">
         <h1 id="setup-title" tabindex="-1">Проверка отчётности</h1>
-        <p>Загрузите документы одного комплекта.</p>
+        <p>Выберите комплект и загрузите документы.</p>
       </header>
       <div role="status"><p id="link-notice" class="link-notice" hidden></p></div>
       <section id="status" class="status" aria-label="Статус проверки" hidden>
@@ -42,6 +42,12 @@
         <button id="show-history" class="secondary" type="button" hidden>Показать историю</button>
       </section>
       <form id="upload" class="panel" enctype="multipart/form-data">
+        <fieldset class="package-picker">
+          <legend class="visually-hidden">Комплект документов</legend>
+          <label><input type="radio" name="package" value="standard" checked> Заявка и ТЗ</label>
+          <label><input type="radio" name="package" value="archive" aria-describedby="archive-note"> Договор и отчёты</label>
+        </fieldset>
+        <p id="archive-note" class="hint" role="status" hidden>Частичная сверка архива без Qwen. На страницах с текстом аудитор может пропустить изображения. Сверьте их по оригиналам.</p>
         <div id="drop-zone">
           <svg class="papers" viewBox="0 0 202 118" width="180" height="105" aria-hidden="true">
             <g stroke-width="2.7" fill="#fbfffd">
@@ -68,7 +74,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             <span id="pick-label">Выбрать файлы</span>
           </button>
-          <p id="bulk-hint" class="hint">До 12 МиБ на файл, до 20 страниц в PDF</p>
+          <p id="bulk-hint" class="hint">PDF, DOCX или XLSX · До 20 МиБ на файл и 96 МиБ на комплект · До 60 страниц в PDF</p>
         </div>
         <section id="selection" aria-labelledby="files-title" hidden>
           <div class="selection-top">
@@ -80,7 +86,7 @@
         <section class="checklist" aria-labelledby="upload-count">
           <h2 id="upload-count">Обязательные документы (0 из 4)</h2>
           <ul id="requirements"></ul>
-          <p class="hint">По желанию добавьте акт, счёт, УПД или платёжное поручение в PDF.</p>
+          <p class="hint">По желанию добавьте акт, счёт, УПД или платёжное поручение.</p>
         </section>
         <details id="advanced" hidden>
           <summary>
@@ -138,7 +144,7 @@
       <template id="required-item">
         <li>
           <svg viewBox="0 0 24 26" aria-hidden="true"><path d="M14 2H5a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9zm0 0v5a2 2 0 0 0 2 2h5"/><path class="tick" d="m8 16 3 3 5-6"/></svg>
-          <span class="doc-name"></span><span class="doc-format"></span><span class="visually-hidden"></span>
+          <span class="doc-name"></span><span class="visually-hidden"></span>
         </li>
       </template>
       <template id="file-row">

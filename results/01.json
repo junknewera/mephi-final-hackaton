@@ -1,0 +1,532 @@
+{
+  "status": "done",
+  "result": {
+    "calculations": [
+      {
+        "claimed": "10000.00",
+        "code": "budget_product",
+        "computed": "10000.00",
+        "delta": "0.00",
+        "label": "Стоимость позиции «Сканирование карточек»",
+        "matches": true,
+        "operands": [
+          "8",
+          "1250.00"
+        ],
+        "operation": "product",
+        "sources": [
+          "budget:p1:r5:B5",
+          "budget:p1:r5:C5",
+          "budget:p1:r5:D5"
+        ]
+      },
+      {
+        "claimed": "18000.00",
+        "code": "budget_product",
+        "computed": "18000.00",
+        "delta": "0.00",
+        "label": "Стоимость позиции «Составление указателя»",
+        "matches": true,
+        "operands": [
+          "12",
+          "1500.00"
+        ],
+        "operation": "product",
+        "sources": [
+          "budget:p1:r6:B6",
+          "budget:p1:r6:C6",
+          "budget:p1:r6:D6"
+        ]
+      },
+      {
+        "claimed": "28600.00",
+        "code": "budget_total",
+        "computed": "28000.00",
+        "delta": "600.00",
+        "label": "Сумма строк калькуляции",
+        "matches": false,
+        "operands": [
+          "10000.00",
+          "18000.00"
+        ],
+        "operation": "sum",
+        "sources": [
+          "budget:p1:r5:D5",
+          "budget:p1:r6:D6",
+          "budget:p1:r7:D7"
+        ]
+      }
+    ],
+    "comparisons": [
+      {
+        "code": "application_ref",
+        "evidence": [
+          "report:2"
+        ],
+        "explanation": "Номер заявки. заявка - БК-08, отчёт - БК-08.",
+        "source": "application:1:1",
+        "verdict": "covered"
+      },
+      {
+        "code": "task_scope",
+        "evidence": [
+          "report:4"
+        ],
+        "explanation": "Исходная работа «сверить записи с оригиналами», в отчёте «составитель сверил номер, автора, название труда и год издания в каждой записи с оригиналом».",
+        "source": "specification:4",
+        "verdict": "covered"
+      }
+    ],
+    "coverage": {
+      "by_code": {
+        "act_total": {
+          "not_applicable": 1
+        },
+        "application_ref": {
+          "passed": 1
+        },
+        "budget_product": {
+          "passed": 2
+        },
+        "budget_total": {
+          "failed": 1
+        },
+        "contract_ref": {
+          "not_applicable": 5
+        },
+        "contract_total": {
+          "not_applicable": 1
+        },
+        "invoice_total": {
+          "not_applicable": 1
+        },
+        "missing_act": {
+          "not_applicable": 1
+        },
+        "missing_invoice": {
+          "not_applicable": 1
+        },
+        "missing_payment": {
+          "not_applicable": 1
+        },
+        "missing_upd": {
+          "not_applicable": 1
+        },
+        "payment_ref": {
+          "not_applicable": 1
+        },
+        "payment_total": {
+          "not_applicable": 1
+        },
+        "photo_date": {
+          "not_applicable": 1
+        },
+        "report_total": {
+          "not_applicable": 1
+        },
+        "task_scope": {
+          "passed": 1
+        },
+        "upd_total": {
+          "not_applicable": 1
+        }
+      },
+      "calculations": 3,
+      "confirmed": 1,
+      "covered": 2,
+      "documents": 4,
+      "manual": 0,
+      "not_applicable": 17,
+      "required": 9,
+      "reviewed": 5,
+      "unreviewed": [
+        "specification:1",
+        "specification:2",
+        "specification:3",
+        "specification:5"
+      ]
+    },
+    "execution": {
+      "source": "rules",
+      "steps": 22,
+      "tool_calls": 0
+    },
+    "findings": [
+      {
+        "calculation": {
+          "claimed": "28600.00",
+          "code": "budget_total",
+          "computed": "28000.00",
+          "delta": "600.00",
+          "label": "Сумма строк калькуляции",
+          "matches": false,
+          "operands": [
+            "10000.00",
+            "18000.00"
+          ],
+          "operation": "sum",
+          "sources": [
+            "budget:p1:r5:D5",
+            "budget:p1:r6:D6",
+            "budget:p1:r7:D7"
+          ]
+        },
+        "code": "budget_total",
+        "confidence": "high",
+        "explanation": "Сумма строк калькуляции. Указано 28 600,00 руб., ожидается 28 000,00 руб. Разница 600,00 руб.",
+        "recommendation": "Сверить значения по указанным источникам и уточнить сумму.",
+        "severity": "high",
+        "sources": [
+          "budget:p1:r5:D5",
+          "budget:p1:r6:D6",
+          "budget:p1:r7:D7"
+        ],
+        "type": "amount"
+      }
+    ],
+    "retrieval": {
+      "model": "multilingual-e5-small",
+      "rows": [
+        {
+          "candidates": [
+            "report:2",
+            "report:1"
+          ],
+          "source": "application:1:1"
+        },
+        {
+          "candidates": [
+            "report:1",
+            "report:4"
+          ],
+          "source": "specification:2"
+        },
+        {
+          "candidates": [
+            "report:3",
+            "report:4"
+          ],
+          "source": "specification:3"
+        },
+        {
+          "candidates": [
+            "report:4",
+            "report:3"
+          ],
+          "source": "specification:4"
+        },
+        {
+          "candidates": [
+            "report:2",
+            "report:5"
+          ],
+          "source": "specification:5"
+        }
+      ],
+      "status": "ready",
+      "truncated": []
+    },
+    "sum_observations": []
+  },
+  "documents": [
+    {
+      "content": [
+        {
+          "id": "application:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Заявка № БК-08\n6 апреля 2026 г.\nФонд редкой книги передаёт на оцифровку 120 карточек из каталога\nнаучных трудов. Бумажные оригиналы выдаются только для работы в\nчитальном зале.\nПросим до 24 апреля 2026 г. включительно вернуть оригиналы и\nпередать электронные копии вместе с поисковым указателем.\nСтоимость работ приведена в калькуляции."
+        }
+      ],
+      "fragments": 1,
+      "id": "application",
+      "name": "application.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "Заявка",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "cells": [
+            {
+              "id": "specification:1:A1",
+              "location": "лист «specification», A1",
+              "text": "Техническое задание № БК-08"
+            }
+          ],
+          "id": "specification:1",
+          "location": "лист «specification», строка 1",
+          "text": "Техническое задание № БК-08"
+        },
+        {
+          "cells": [
+            {
+              "id": "specification:2:A2",
+              "location": "лист «specification», A2",
+              "text": "Оцифровка каталога научных трудов"
+            }
+          ],
+          "id": "specification:2",
+          "location": "лист «specification», строка 2",
+          "text": "Оцифровка каталога научных трудов"
+        },
+        {
+          "cells": [
+            {
+              "id": "specification:3:A3",
+              "location": "лист «specification», A3",
+              "text": "В читальном зале отсканировать 120 карточек с разрешением 300 точек на дюйм. Каждую копию сохранить в отдельном файле TIFF под инвентарным номером оригинала."
+            }
+          ],
+          "id": "specification:3",
+          "location": "лист «specification», строка 3",
+          "text": "В читальном зале отсканировать 120 карточек с разрешением 300 точек на дюйм. Каждую копию сохранить в отдельном файле TIFF под инвентарным номером оригинала."
+        },
+        {
+          "cells": [
+            {
+              "id": "specification:4:A4",
+              "location": "лист «specification», A4",
+              "text": "Составить указатель в формате CSV. В каждой строке указать инвентарный номер, автора, название труда и год издания. Сверить записи с оригиналами."
+            }
+          ],
+          "id": "specification:4",
+          "location": "лист «specification», строка 4",
+          "text": "Составить указатель в формате CSV. В каждой строке указать инвентарный номер, автора, название труда и год издания. Сверить записи с оригиналами."
+        },
+        {
+          "cells": [
+            {
+              "id": "specification:5:A5",
+              "location": "лист «specification», A5",
+              "text": "Срок сдачи копий, указателя и всех бумажных карточек в фонд редкой книги - 24 апреля 2026 г."
+            }
+          ],
+          "id": "specification:5",
+          "location": "лист «specification», строка 5",
+          "text": "Срок сдачи копий, указателя и всех бумажных карточек в фонд редкой книги - 24 апреля 2026 г."
+        }
+      ],
+      "fragments": 5,
+      "id": "specification",
+      "name": "specification.xlsx",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 0,
+      "raster_pages": [],
+      "role": "Техническое задание",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "budget:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": false,
+          "page": 1,
+          "text": "Калькуляция к заявке № БК-08\nОцифровка каталога научных трудов"
+        },
+        {
+          "id": "budget:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": false,
+          "page": 1,
+          "text": "Работа                        Часы       Ставка, руб./ч   Сумма, руб.\nСканирование карточек                8            1250         10000\nСоставление указателя               12            1500         18000\nИтого                                                          28600"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r4:A4",
+              "location": "стр. 1, строка 4, столбец 1",
+              "ocr": false,
+              "page": 1,
+              "text": "Работа"
+            },
+            {
+              "id": "budget:p1:r4:B4",
+              "location": "стр. 1, строка 4, столбец 2",
+              "ocr": false,
+              "page": 1,
+              "text": "Часы"
+            },
+            {
+              "id": "budget:p1:r4:C4",
+              "location": "стр. 1, строка 4, столбец 3",
+              "ocr": false,
+              "page": 1,
+              "text": "Ставка, руб./ч"
+            },
+            {
+              "id": "budget:p1:r4:D4",
+              "location": "стр. 1, строка 4, столбец 4",
+              "ocr": false,
+              "page": 1,
+              "text": "Сумма, руб."
+            }
+          ],
+          "id": "budget:p1:r4",
+          "location": "стр. 1, строка 4",
+          "ocr": false,
+          "page": 1,
+          "text": "Работа                        Часы       Ставка, руб./ч   Сумма, руб."
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r5:A5",
+              "location": "стр. 1, строка 5, столбец 1",
+              "ocr": false,
+              "page": 1,
+              "text": "Сканирование карточек"
+            },
+            {
+              "id": "budget:p1:r5:B5",
+              "location": "стр. 1, строка 5, столбец 2",
+              "number": "8",
+              "ocr": false,
+              "page": 1,
+              "text": "8"
+            },
+            {
+              "id": "budget:p1:r5:C5",
+              "location": "стр. 1, строка 5, столбец 3",
+              "number": "1250",
+              "ocr": false,
+              "page": 1,
+              "text": "1250"
+            },
+            {
+              "id": "budget:p1:r5:D5",
+              "location": "стр. 1, строка 5, столбец 4",
+              "number": "10000",
+              "ocr": false,
+              "page": 1,
+              "text": "10000"
+            }
+          ],
+          "id": "budget:p1:r5",
+          "location": "стр. 1, строка 5",
+          "ocr": false,
+          "page": 1,
+          "text": "Сканирование карточек                8            1250         10000"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r6:A6",
+              "location": "стр. 1, строка 6, столбец 1",
+              "ocr": false,
+              "page": 1,
+              "text": "Составление указателя"
+            },
+            {
+              "id": "budget:p1:r6:B6",
+              "location": "стр. 1, строка 6, столбец 2",
+              "number": "12",
+              "ocr": false,
+              "page": 1,
+              "text": "12"
+            },
+            {
+              "id": "budget:p1:r6:C6",
+              "location": "стр. 1, строка 6, столбец 3",
+              "number": "1500",
+              "ocr": false,
+              "page": 1,
+              "text": "1500"
+            },
+            {
+              "id": "budget:p1:r6:D6",
+              "location": "стр. 1, строка 6, столбец 4",
+              "number": "18000",
+              "ocr": false,
+              "page": 1,
+              "text": "18000"
+            }
+          ],
+          "id": "budget:p1:r6",
+          "location": "стр. 1, строка 6",
+          "ocr": false,
+          "page": 1,
+          "text": "Составление указателя               12            1500         18000"
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:p1:r7:A7",
+              "location": "стр. 1, строка 7, столбец 1",
+              "ocr": false,
+              "page": 1,
+              "text": "Итого"
+            },
+            {
+              "id": "budget:p1:r7:D7",
+              "location": "стр. 1, строка 7, столбец 4",
+              "number": "28600",
+              "ocr": false,
+              "page": 1,
+              "text": "28600"
+            }
+          ],
+          "id": "budget:p1:r7",
+          "location": "стр. 1, строка 7",
+          "ocr": false,
+          "page": 1,
+          "text": "Итого                                                          28600"
+        }
+      ],
+      "fragments": 6,
+      "id": "budget",
+      "name": "budget.pdf",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 1,
+      "raster_pages": [],
+      "role": "Калькуляция",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "report:1",
+          "location": "абзац 1",
+          "text": "Отчёт об оцифровке каталога научных трудов"
+        },
+        {
+          "id": "report:2",
+          "location": "абзац 2",
+          "text": "Заявка № БК-08. Дата сдачи - 23 апреля 2026 г."
+        },
+        {
+          "id": "report:3",
+          "location": "абзац 3",
+          "text": "Сотрудники фонда приняли 120 файлов TIFF и указатель CSV на 120 записей. Сканирование проходило в читальном зале с разрешением 300 точек на дюйм."
+        },
+        {
+          "id": "report:4",
+          "location": "абзац 4",
+          "text": "Имена файлов совпадают с инвентарными номерами карточек. Составитель сверил номер, автора, название труда и год издания в каждой записи с оригиналом."
+        },
+        {
+          "id": "report:5",
+          "location": "абзац 5",
+          "text": "Все 120 бумажных карточек вернули в фонд редкой книги в день сдачи."
+        }
+      ],
+      "fragments": 5,
+      "id": "report",
+      "name": "report.docx",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 0,
+      "raster_pages": [],
+      "role": "Итоговый отчёт",
+      "unverified_raster_pages": []
+    }
+  ]
+}

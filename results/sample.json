@@ -1,0 +1,385 @@
+{
+  "status": "done",
+  "result": {
+    "calculations": [
+      {
+        "claimed": "30000.00",
+        "code": "budget_product",
+        "computed": "24000.00",
+        "delta": "6000.00",
+        "label": "Стоимость позиции «Мониторинг ошибок»",
+        "matches": false,
+        "operands": [
+          "12",
+          "2000.00"
+        ],
+        "operation": "product",
+        "sources": [
+          "budget:2:B2",
+          "budget:2:C2",
+          "budget:2:D2"
+        ]
+      }
+    ],
+    "comparisons": [
+      {
+        "code": "task_attachment",
+        "evidence": [
+          "report:1:1",
+          "report:1:2",
+          "report:1:3"
+        ],
+        "explanation": "Исходные требования предусматривают материал «выгрузку журнала событий». Проверены текстовые фрагменты отчёта на странице 1. Материал не найден.",
+        "source": "specification:3",
+        "verdict": "missing"
+      },
+      {
+        "code": "task_hours",
+        "evidence": [
+          "report:1:3",
+          "budget:2:A2"
+        ],
+        "explanation": "Часы по работе «Мониторинг ошибок». В смете 12 ч, в отчёте 12 ч.",
+        "source": "budget:2:B2",
+        "verdict": "covered"
+      },
+      {
+        "code": "task_rate",
+        "evidence": [
+          "report:1:3",
+          "budget:2:A2"
+        ],
+        "explanation": "Ставка по работе «Мониторинг ошибок». В смете 2000.00 руб./ч, в отчёте 2000.00 руб./ч.",
+        "source": "budget:2:C2",
+        "verdict": "covered"
+      },
+      {
+        "code": "task_deadline",
+        "evidence": [
+          "report:1:2"
+        ],
+        "explanation": "Срок выполнения по исходному документу - 15.04.2026, фактически выполнено - 14.04.2026.",
+        "source": "specification:2",
+        "verdict": "covered"
+      }
+    ],
+    "coverage": {
+      "by_code": {
+        "act_total": {
+          "not_applicable": 1
+        },
+        "budget_product": {
+          "failed": 1
+        },
+        "budget_total": {
+          "not_applicable": 1
+        },
+        "contract_ref": {
+          "not_applicable": 5
+        },
+        "contract_total": {
+          "not_applicable": 1
+        },
+        "invoice_total": {
+          "not_applicable": 1
+        },
+        "missing_act": {
+          "not_applicable": 1
+        },
+        "missing_invoice": {
+          "not_applicable": 1
+        },
+        "missing_payment": {
+          "not_applicable": 1
+        },
+        "missing_upd": {
+          "not_applicable": 1
+        },
+        "payment_ref": {
+          "not_applicable": 1
+        },
+        "payment_total": {
+          "not_applicable": 1
+        },
+        "photo_date": {
+          "not_applicable": 1
+        },
+        "report_total": {
+          "not_applicable": 1
+        },
+        "task_attachment": {
+          "failed": 1
+        },
+        "task_deadline": {
+          "passed": 1
+        },
+        "task_hours": {
+          "passed": 1
+        },
+        "task_rate": {
+          "passed": 1
+        },
+        "upd_total": {
+          "not_applicable": 1
+        }
+      },
+      "calculations": 1,
+      "confirmed": 2,
+      "covered": 3,
+      "documents": 4,
+      "manual": 0,
+      "not_applicable": 18,
+      "required": 6,
+      "reviewed": 3,
+      "unreviewed": [
+        "application:1",
+        "application:2",
+        "specification:1"
+      ]
+    },
+    "execution": {
+      "source": "rules",
+      "steps": 23,
+      "tool_calls": 0
+    },
+    "findings": [
+      {
+        "calculation": {
+          "claimed": "30000.00",
+          "code": "budget_product",
+          "computed": "24000.00",
+          "delta": "6000.00",
+          "label": "Стоимость позиции «Мониторинг ошибок»",
+          "matches": false,
+          "operands": [
+            "12",
+            "2000.00"
+          ],
+          "operation": "product",
+          "sources": [
+            "budget:2:B2",
+            "budget:2:C2",
+            "budget:2:D2"
+          ]
+        },
+        "code": "budget_product",
+        "confidence": "high",
+        "explanation": "Стоимость позиции «Мониторинг ошибок». Указано 30 000,00 руб., ожидается 24 000,00 руб. Разница 6 000,00 руб.",
+        "recommendation": "Сверить значения по указанным источникам и уточнить сумму.",
+        "severity": "high",
+        "sources": [
+          "budget:2:B2",
+          "budget:2:C2",
+          "budget:2:D2"
+        ],
+        "type": "amount"
+      },
+      {
+        "code": "task_attachment",
+        "confidence": "medium",
+        "explanation": "Исходные требования предусматривают материал «выгрузку журнала событий». Проверены текстовые фрагменты отчёта на странице 1. Материал не найден.",
+        "recommendation": "Приложить запрошенный материал к отчёту.",
+        "severity": "high",
+        "sources": [
+          "specification:3",
+          "report:1:1",
+          "report:1:2",
+          "report:1:3"
+        ],
+        "type": "missing"
+      }
+    ],
+    "retrieval": {
+      "model": "multilingual-e5-small",
+      "rows": [
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:3"
+          ],
+          "source": "application:2"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:3"
+          ],
+          "source": "specification:2"
+        },
+        {
+          "candidates": [
+            "report:1:2",
+            "report:1:3"
+          ],
+          "source": "specification:3"
+        }
+      ],
+      "status": "ready",
+      "truncated": []
+    },
+    "sum_observations": []
+  },
+  "documents": [
+    {
+      "content": [
+        {
+          "id": "application:1",
+          "location": "абзац 1",
+          "text": "Заявка на выполнение работ"
+        },
+        {
+          "id": "application:2",
+          "location": "абзац 2",
+          "text": "Задача: настроить мониторинг ошибок сервиса."
+        }
+      ],
+      "fragments": 2,
+      "id": "application",
+      "name": "Заявка.docx",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 0,
+      "raster_pages": [],
+      "role": "Заявка",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "specification:1",
+          "location": "абзац 1",
+          "text": "Техническое задание"
+        },
+        {
+          "id": "specification:2",
+          "location": "абзац 2",
+          "text": "Завершить настройку мониторинга ошибок сервиса к 15 апреля 2026 года."
+        },
+        {
+          "id": "specification:3",
+          "location": "абзац 3",
+          "text": "Приложить к итоговому отчёту выгрузку журнала событий."
+        }
+      ],
+      "fragments": 3,
+      "id": "specification",
+      "name": "Техническое задание.docx",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 0,
+      "raster_pages": [],
+      "role": "Техническое задание",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "cells": [
+            {
+              "id": "budget:1:A1",
+              "location": "лист «Работы», A1",
+              "text": "Работа"
+            },
+            {
+              "id": "budget:1:B1",
+              "location": "лист «Работы», B1",
+              "text": "Часы"
+            },
+            {
+              "id": "budget:1:C1",
+              "location": "лист «Работы», C1",
+              "text": "Ставка, руб./ч"
+            },
+            {
+              "id": "budget:1:D1",
+              "location": "лист «Работы», D1",
+              "text": "Заявленная сумма, руб."
+            }
+          ],
+          "id": "budget:1",
+          "location": "лист «Работы», строка 1",
+          "text": "Работа | Часы | Ставка, руб./ч | Заявленная сумма, руб."
+        },
+        {
+          "cells": [
+            {
+              "id": "budget:2:A2",
+              "location": "лист «Работы», A2",
+              "text": "Мониторинг ошибок"
+            },
+            {
+              "id": "budget:2:B2",
+              "location": "лист «Работы», B2",
+              "number": "12",
+              "text": "12"
+            },
+            {
+              "id": "budget:2:C2",
+              "location": "лист «Работы», C2",
+              "number": "2000",
+              "text": "2000"
+            },
+            {
+              "id": "budget:2:D2",
+              "location": "лист «Работы», D2",
+              "number": "30000",
+              "text": "30000"
+            }
+          ],
+          "id": "budget:2",
+          "location": "лист «Работы», строка 2",
+          "text": "Мониторинг ошибок"
+        }
+      ],
+      "fragments": 2,
+      "id": "budget",
+      "name": "Калькуляция.xlsx",
+      "ocr_pages": [],
+      "ocr_sources": {},
+      "pages": 0,
+      "raster_pages": [],
+      "role": "Калькуляция",
+      "unverified_raster_pages": []
+    },
+    {
+      "content": [
+        {
+          "id": "report:1:1",
+          "location": "стр. 1, абзац 1",
+          "ocr": true,
+          "page": 1,
+          "text": "Итоговый отчёт"
+        },
+        {
+          "id": "report:1:2",
+          "location": "стр. 1, абзац 2",
+          "ocr": true,
+          "page": 1,
+          "text": "Запущена панель наблюдения за сбоями сервиса.\nРабота выполнена 14 апреля 2026 года."
+        },
+        {
+          "id": "report:1:3",
+          "location": "стр. 1, абзац 3",
+          "ocr": true,
+          "page": 1,
+          "text": "Трудозатраты: 12 часов. Ставка: 2 000 руб./ч.\nСумма по работе: 30 000 руб."
+        }
+      ],
+      "fragments": 3,
+      "id": "report",
+      "name": "Итоговый отчёт.pdf",
+      "ocr_pages": [
+        1
+      ],
+      "ocr_sources": {
+        "1": "tesseract"
+      },
+      "pages": 1,
+      "raster_pages": [
+        1
+      ],
+      "role": "Итоговый отчёт",
+      "unverified_raster_pages": []
+    }
+  ]
+}

@@ -12,7 +12,10 @@ from flask import Flask, abort, jsonify, request, send_file
 
 from .agent import AuditError, Qwen, qwen_endpoint, run_audit
 from .documents import (
+    ALLOWED_SUFFIXES,
+    ARCHIVE_ROLES,
     MAX_FILE,
+    PRIMARY_ROLES,
     REQUIRED_ROLES,
     ROLES,
     Document,
@@ -32,13 +35,68 @@ DEMO_IDS = ("05", "06")
 RESULT_STATUSES = {"done", "partial"}
 TERMINAL_STATUSES = {*RESULT_STATUSES, "failed"}
 DEMO_ROOT = EXAMPLES / "benchmark" / "demo"
-DEMO_NAMES = {role: role + suffix for role, (_, suffix) in ROLES.items()}
+DEMO_NAMES = {role: role + ROLES[role][1] for role in (*REQUIRED_ROLES, *PRIMARY_ROLES)}
 SESSION_TTL = 3600
 MAX_JOBS = 6
-ARCHIVE_HINT = (
-    "Для сверки по архиву МЭЦ подготовьте заявку и ТЗ в DOCX, "
-    "калькуляцию в XLSX и один отчёт в PDF."
-)
+MAX_UPLOAD = 96 * 1024**2
+
+
+def role_label(role, archive):
+    if archive and role == "report":
+        return "Содержательный отчёт"
+    return ROLES[role][0]
+
+
+def read_upload(mode):
+    roles = set(request.files)
+    if not roles <= ROLES.keys():
+        abort(400, "Неизвестный тип документа. Проверьте названия полей загрузки.")
+    required = roles.difference(PRIMARY_ROLES)
+    if required == set(ARCHIVE_ROLES):
+        if mode != "rules":
+            abort(400, "Для сверки договора и отчётов отключите Qwen.")
+        order = ARCHIVE_ROLES
+    elif required == set(REQUIRED_ROLES):
+        order = REQUIRED_ROLES
+    else:
+        abort(
+            400,
+            "Выберите один комплект. Нужны заявка, ТЗ, калькуляция и итоговый отчёт "
+            "либо договор, финансовый и содержательный отчёты.",
+        )
+
+    files = {}
+    total = 0
+    for role in (*order, *PRIMARY_ROLES):
+        if role not in roles:
+            continue
+        label = role_label(role, order == ARCHIVE_ROLES)
+        entries = request.files.getlist(role)
+        if len(entries) != 1:
+            abort(400, f"{label}. Выберите только один файл этого типа.")
+        entry = entries[0]
+        if role in PRIMARY_ROLES:
+            if entry.filename == "" and not entry.stream.read(1):
+                continue
+            if mode != "rules":
+                abort(400, "Для проверки первичных документов отключите Qwen.")
+        name = re.split(r"[/\\]", entry.filename or "")[-1]
+        suffix = Path(name).suffix
+        if suffix.lower() not in ALLOWED_SUFFIXES[role]:
+            formats = ", ".join(ALLOWED_SUFFIXES[role])
+            abort(400, f"{label}. Выберите файл одного из форматов {formats}.")
+        if len(name) > 230:
+            name = name[: 230 - len(suffix)] + suffix
+        data = entry.stream.read(MAX_FILE + 1)
+        if not data:
+            abort(400, f"{label} «{name}» пуст.")
+        if len(data) > MAX_FILE:
+            abort(413, f"{label} «{name}» превышает 20 МиБ.")
+        total += len(data)
+        if total > MAX_UPLOAD:
+            abort(413, "Общий размер файлов превышает 96 МиБ.")
+        files[role] = name, data
+    return files
 
 
 @dataclass
@@ -84,7 +142,7 @@ def create_app(model_factory=None):
     if ocr_url and ocr_address is None:
         app.logger.warning("OCR_LOCAL_URL отклонён. Доступен Tesseract.")
     app.config.update(
-        MAX_CONTENT_LENGTH=len(ROLES) * MAX_FILE + 256 * 1024,
+        MAX_CONTENT_LENGTH=MAX_UPLOAD + 256 * 1024,  # multipart headers and fields
         MAX_FORM_PARTS=12,
         MAX_FORM_MEMORY_SIZE=256 * 1024,
         TRUSTED_HOSTS=["127.0.0.1", "localhost"],
@@ -92,6 +150,18 @@ def create_app(model_factory=None):
     jobs = {}
     lock = Lock()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="audit")
+
+    search_path = os.getenv("AUDIT_EMBEDDINGS_DIR", "").strip()
+    can_compare = qwen_enabled and bool(search_path)
+    encoder = None
+
+    def get_encoder():
+        nonlocal encoder
+        if encoder is None:
+            from .retrieval import Encoder
+
+            encoder = Encoder(search_path)
+        return encoder
 
     def get_job(job_id):
         job = jobs.get(job_id)
@@ -110,15 +180,20 @@ def create_app(model_factory=None):
                 OCRSession(ocr_address) if job.local_ocr and ocr_address else None
             )
             docs = {}
+            archive = job.mode == "rules" and set(ARCHIVE_ROLES) <= job.files.keys()
             for role, (name, data) in job.files.items():
+                label = role_label(role, archive)
                 with lock:
-                    job.phase = f"Чтение документа · {ROLES[role][0]}"
+                    job.phase = f"Чтение документа · {label}"
                 try:
-                    docs[role] = load_document(role, name, data, page_ocr=page_ocr)
+                    if archive:
+                        docs[role] = load_document(
+                            role, name, data, page_ocr=page_ocr, archive=True
+                        )
+                    else:
+                        docs[role] = load_document(role, name, data, page_ocr=page_ocr)
                 except DocumentError as error:
-                    raise DocumentError(
-                        f"{ROLES[role][0]} «{name}». {error}"
-                    ) from error
+                    raise DocumentError(f"{label} «{name}». {error}") from error
 
             def progress(step):
                 with lock:
@@ -126,17 +201,56 @@ def create_app(model_factory=None):
                     job.progress = step
 
             if job.mode == "qwen":
-                result = run_audit(docs, model_factory(), progress, app.logger.warning)
+                result = run_audit(
+                    docs,
+                    model_factory(),
+                    progress,
+                    app.logger.warning,
+                    strategy="checklist",
+                )
+            elif archive:
+                from .archive import run_archive
+
+                with lock:
+                    job.phase = "Сверка договора и отчётов"
+                result = run_archive(docs)
             else:
                 from .rules import run_rules
 
                 with lock:
                     job.phase = "Сверка по локальным правилам"
                 result = run_rules(docs)
+            if search_path and not archive:
+                with lock:
+                    job.phase = "Поиск похожих фрагментов в отчёте"
+                try:
+                    from .retrieval import search_candidates
+
+                    result["retrieval"] = search_candidates(docs, get_encoder)
+                except Exception:  # noqa: BLE001 - optional native runtime errors must not discard the audit
+                    app.logger.warning("Локальный поиск недоступен.")
+                    result["retrieval"] = {"status": "unavailable", "rows": []}
+            if job.mode == "pairs":
+                from .pair_review import compare_candidates
+
+                with lock:
+                    job.phase = "Qwen сравнивает найденные фрагменты"
+                search = result["retrieval"]
+                search["review"] = compare_candidates(
+                    docs, search, model_factory, progress
+                )
             with lock:
                 job.documents = docs
                 job.result = result
                 partial = result["execution"].get("status") == "partial"
+                if (
+                    job.mode == "pairs"
+                    and result["retrieval"]["review"]["status"] != "complete"
+                ):
+                    partial = True
+                    result["execution"]["reason"] = (
+                        "Сравнение фрагментов с Qwen неполное. Результаты локальных правил сохранены."
+                    )
                 job.phase = "Частичный отчёт" if partial else "Проверка завершена"
                 job.status = "partial" if partial else "done"
                 job.changed = monotonic()
@@ -193,7 +307,7 @@ def create_app(model_factory=None):
     @app.errorhandler(429)
     def http_error(error):
         message = (
-            "Слишком большой комплект или запрос."
+            "Слишком большой запрос. Загрузите до 96 МиБ за одну проверку."
             if error.code == 413 and error.description == type(error).description
             else error.description
         )
@@ -213,14 +327,21 @@ def create_app(model_factory=None):
                 for role in REQUIRED_ROLES
             )
         ]
-        return jsonify(qwen=qwen_enabled, local_ocr=ocr_address is not None, demo=demo)
+        return jsonify(
+            qwen=qwen_enabled,
+            local_ocr=ocr_address is not None,
+            demo=demo,
+            pair_review=can_compare,
+        )
 
     @app.post("/api/jobs")
     def start():
         variant = request.form.get("example")
         mode = request.form.get("mode", "rules")
         ocr = request.form.get("ocr", "tesseract")
-        if mode not in {"rules", "qwen"}:
+        if mode == "pairs" and not can_compare:
+            abort(400, "Для сравнения фрагментов нужны локальный поиск и Qwen.")
+        if mode not in {"rules", "qwen", "pairs"}:
             abort(400, "Выберите проверку по правилам или с Qwen.")
         if mode == "qwen" and not qwen_enabled:
             abort(400, "Аудит с Qwen выключен. Выберите локальную проверку.")
@@ -249,30 +370,7 @@ def create_app(model_factory=None):
                     400,
                     "Локальный HTTP OCR доступен в режиме правил после настройки сервера.",
                 )
-            files = {}
-            if not set(REQUIRED_ROLES) <= set(request.files) <= ROLES.keys():
-                abort(400, f"Загрузите четыре обязательных файла. {ARCHIVE_HINT}")
-            for role, (label, suffix) in ROLES.items():
-                entries = request.files.getlist(role)
-                if role not in REQUIRED_ROLES and (
-                    not entries or (len(entries) == 1 and entries[0].filename == "")
-                ):
-                    continue
-                if role not in REQUIRED_ROLES and mode != "rules":
-                    abort(
-                        400,
-                        "Первичные документы проверяются в режиме локальных правил.",
-                    )
-                filename = entries[0].filename if len(entries) == 1 else None
-                if not filename or not filename.lower().endswith(suffix):
-                    abort(400, f"{label}. Выберите один файл {suffix}. {ARCHIVE_HINT}")
-                name = re.split(r"[/\\]", filename)[-1][:230]
-                data = entries[0].stream.read(MAX_FILE + 1)
-                if len(data) > MAX_FILE:
-                    abort(413, f"{label} «{name}» превышает 12 МиБ.")
-                if not data:
-                    abort(400, f"{label} «{name}» пуст.")
-                files[role] = name, data
+            files = read_upload(mode)
         job = Job(files, mode=mode, local_ocr=ocr == "local")
         with lock:
             for job_id, item in list(jobs.items()):

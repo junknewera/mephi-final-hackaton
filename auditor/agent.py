@@ -15,10 +15,31 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .documents import NUMBER, REQUIRED_ROLES, ROLES, parse_number
-from .qwen_evidence import SOURCE_QUOTE_INCOMPLETE, assess, rule_scope, useful_candidate
+from .qwen_checklist import ChecklistCycle
+from .qwen_claims import clauses
+from .qwen_cycle import (
+    MAX_OUTPUT,
+    MAX_REFS,
+    Cycle,
+    ReviewRequest,
+    check_budget,
+    encode,
+    native_session,
+    parse_json,
+)
+from .qwen_evidence import (
+    FORMAL_CONTEXT,
+    SOURCE_QUOTE_INCOMPLETE,
+    ground,
+    rule_scope,
+    scoped_facts,
+)
 
 DEFAULT_MODEL = "qwen4-35b-a3b-uncensored"
 MAX_CALLS = 42
+# Chat audits include verification and any independent follow-up requests.
+# The native tool-call cap and the elapsed-time deadline remain independent.
+MAX_STEPS = 128
 NUMBER_TOKEN = re.compile(rf"(?<![\w,.+−-])(?:{NUMBER.pattern})(?![\w]|[,.][0-9])")
 
 PROMPT = """Ты помощник смысловой сверки документов. Отвечай через инструменты. /no_think
@@ -26,14 +47,12 @@ PROMPT = """Ты помощник смысловой сверки докумен
 Расчёты, номера, даты и первичные документы уже проверяются локальными правилами.
 1. Прочитай документы через read_document. Запрашивай все порции до next_offset=null.
 2. Уточни нужные места через search_document по отчёту.
-3. Одним compare оцени каждый абзац заявки и ТЗ. Формат:
-   {"items":[{"source":"specification:2","verdict":"manual","evidence":[]}]}
+3. Одним compare оцени каждый абзац заявки и ТЗ. Передай массив items с полями source, verdict, evidence.
    source — строка с ID из read_document. evidence — массив строк, например
    ["report:1:3"], только с прочитанными ID отчёта. Не выдумывай ID.
    Для context, manual и missing допустимо опустить evidence или передать [].
-   Для source_quote приведи весь абзац дословно. Для covered укажи непустой
-   evidence из отчёта и дословную evidence_quote с самим
-   результатом, включая явные реквизиты. Сумма или заголовок не подтверждают материал.
+   Для covered укажи непустой evidence с ID фактических результатов по всем частям.
+   Цитаты извлекаются из документов автоматически. Не копируй текст.
    Если после чтения и поиска подтверждение не найдено, передай missing для ручной сверки.
    Для неоднозначности используй manual. context допустим для заголовков.
    Не отправляй в compare калькуляцию, суммы и результаты локальных проверок.
@@ -138,7 +157,7 @@ SEMANTIC_SPECS = {
     ),
     "finish": TOOL_SPECS["finish"],
     "compare": (
-        "Оценить требование и привести дословную цитату из отчёта.",
+        "Указать решение и ссылки на фрагменты отчёта.",
         obj(("items",), items=array(SEMANTIC_ITEM)),
     ),
 }
@@ -157,6 +176,14 @@ class AuditError(RuntimeError):
 
 class AuditInterrupted(AuditError):
     """The model started or timed out with enough data for a partial report."""
+
+
+class SchemaUnavailable(AuditError):
+    """Server does not accept structured output parameters."""
+
+
+class InvalidReply(AuditError):
+    """Malformed model response. A fresh, bounded request may recover."""
 
 
 class ArgumentError(ValueError):
@@ -756,19 +783,79 @@ class AuditTools:
         }
 
 
+def table_fields(document, *, headers=None):
+    """Use the same column interpretation as the local task checks."""
+    from .qwen_tables import table_rows
+
+    yield from table_rows(document, headers=headers)
+
+
 class SemanticAuditTools(AuditTools):
     def __init__(self, documents, baseline):
         super().__init__(documents)
-        self.expected = {ref for ref in self.expected if not ref.startswith("budget:")}
+        self.expected = {
+            part.id
+            for role, doc in documents.items()
+            if role in {"application", "specification"}
+            for part in doc.fragments
+        }
         self.baseline = baseline
         self.report_refs = {part.id for part in documents["report"].fragments}
-        self.decisions = {}
-        self.rule_disputes = {
-            ref
-            for finding in baseline["findings"]
-            if finding["type"] != "manual"
-            for ref in finding["sources"]
+        self.report = {part.id: part.text for part in documents["report"].fragments}
+        self.semantic_text = {ref: p.text for ref, p in self.refs.items()}
+        self.fields = {}
+        self.columns = {}
+
+        from .qwen_tables import shared_headers
+
+        self.table_headers = set()
+        self.reader = None
+        for role, document in documents.items():
+            if role in {"application", "specification", "report"}:
+                for ref, plain, fields, values in table_fields(
+                    document, headers=self.table_headers
+                ):
+                    self.semantic_text[ref] = plain
+                    self.fields[ref] = fields
+                    self.columns[ref] = values
+        self.table_headers.update(shared_headers(documents, self.columns))
+        # A heading remains readable, but cannot independently substantiate work.
+        for ref in self.table_headers:
+            self.fields.pop(ref, None)
+            self.columns[ref] = {"unverified": "1"}
+        self.facts = {
+            ref: clauses(self.semantic_text[ref], True) for ref in self.report
         }
+        self.decisions = {}
+        # task_extra concerns only the reported work. Its plan references
+        # document the search scope. Other findings can dispute several
+        # requirements at once, including both rows of a duplicate.
+        self.rule_disputes = self.expected.intersection(
+            self.rows.get(cell, cell)
+            for finding in baseline["findings"]
+            if finding["type"] != "manual" and finding.get("code") != "task_extra"
+            for cell in finding["sources"]
+        )
+
+    def disputed(self, source, refs):
+        """On a table conflict include both sides in the references for review."""
+        from .qwen_tables import table_conflicts, table_dispute
+
+        conflicts = table_conflicts(self.columns, source, refs, self.facts)
+        if conflicts:
+            refs.extend(ref for ref in conflicts if ref not in refs)
+            return True
+        return source in self.rule_disputes or table_dispute(self.columns, source, refs)
+
+    def coverage_gaps(self):
+        if self.reader is None:
+            return super().coverage_gaps()
+        gaps = []
+        if self.remaining():
+            gaps.append("Остались требования без решения.")
+        if self.reader.checked and self.reader.coverage()["unchecked"]:
+            gaps.append("Не все фрагменты отчёта прочитаны и сопоставлены.")
+        return gaps
 
     def call(self, name, args, repairs=None):
         if name not in SEMANTIC_SPECS:
@@ -782,7 +869,8 @@ class SemanticAuditTools(AuditTools):
         args = validate(args, SEMANTIC_SPECS[name][1], repairs)
         return getattr(self, name)(**args)
 
-    def compare(self, items, repairs):
+    def compare(self, items, repairs=None):
+        repairs = repairs if repairs is not None else []
         if not items:
             raise ToolInputError("items", "Нужен хотя бы один пункт.")
         rejected = []
@@ -825,6 +913,9 @@ class SemanticAuditTools(AuditTools):
         }
 
     def record_comparison(self, item):
+        self.commit_decision(self.evaluate(item))
+
+    def evaluate(self, item):
         source = item["source"]
         if source not in self.expected or source not in self.read:
             raise ToolInputError("source", "Укажи прочитанный абзац заявки или ТЗ.")
@@ -846,23 +937,21 @@ class SemanticAuditTools(AuditTools):
                     "evidence",
                     "Для смысловой сверки укажи прочитанные фрагменты отчёта.",
                 )
-        if item["verdict"] == "missing" and "report" not in self.searched:
+        if (
+            item["verdict"] == "missing"
+            and self.reader is None
+            and "report" not in self.searched
+        ):
             raise ToolInputError(
                 "scope", "Перед выводом о пропуске прочитай и обыщи отчёт."
             )
-        quote = item.get("evidence_quote", "")
-        relevant = [
-            ref
-            for ref in evidence
-            if compact(quote) and compact(quote) in compact(self.refs[ref].text)
-        ]
         model_verdict = item["verdict"]
-        verdict, reason = assess(
+        assessment, reason, relevant = ground(
             fragment.text,
-            model_verdict,
-            item.get("source_quote", ""),
-            quote,
-            [self.refs[ref].text for ref in relevant],
+            item,
+            self.report,
+            scoped_facts(self, source, evidence),
+            subject=self.semantic_text[source],
         )
         codes = rule_scope(fragment.text)
         if any(
@@ -874,51 +963,66 @@ class SemanticAuditTools(AuditTools):
             )
             for check in self.baseline["comparisons"]
         ):
-            verdict = "context"
-            reason = "Требование уже проверено локальными правилами."
-        elif verdict == "covered" and self.rule_disputes.intersection(
-            [source, *relevant]
-        ):
-            verdict = "context"
+            assessment = "context"
+            relevant = []
+            reason = FORMAL_CONTEXT
+        elif assessment == "supported" and self.disputed(source, relevant):
+            assessment = "insufficient"
             reason = "По этим источникам уже есть расхождение, установленное локальными правилами."
-        explanation = (
-            reason
-            or {
-                "covered": "Цитата отчёта подтверждает содержание требования.",
-                "context": "Заголовок документа.",
-                "manual": "Подтверждение требования нужно проверить вручную по источникам.",
-            }[verdict]
+        return self.decision(source, model_verdict, assessment, reason, relevant)
+
+    def decision(self, source, model_verdict, assessment, reason, relevant):
+        fragment = self.refs[source]
+        verdict = {"supported": "covered", "context": "context"}.get(
+            assessment, "manual"
         )
+        quotes = [self.report[ref] for ref in relevant]
         decision = {
             "source": source,
+            "source_quote": fragment.text,
             "verdict": verdict,
-            "explanation": explanation,
-            "evidence": [],
+            "assessment": assessment,
+            "explanation": reason,
+            "evidence": relevant,
+            "evidence_quotes": quotes,
+            "evidence_quote": quotes[0] if quotes else "",
         }
         if model_verdict == "context" and verdict == "manual":
             decision["context_review"] = True
         if verdict == "manual" and model_verdict == "missing":
-            decision.update(evidence=evidence, scope=self.scope("report"))
-        elif (
-            verdict == "covered"
-            or verdict == "manual"
-            and useful_candidate(fragment.text, quote)
-        ):
-            decision["evidence"] = relevant
-        if relevant and set(relevant) <= set(decision["evidence"]):
-            decision["evidence_quote"] = quote
-        self.decisions[source] = decision
-        self.reviewed.add(source)
+            decision.update(scope=self.scope("report"))
+        return decision
+
+    def commit_decision(self, decision):
+        self.decisions[decision["source"]] = decision
+        self.reviewed.add(decision["source"])
+
+    def save_decision(self, source, model_verdict, assessment, reason, relevant):
+        self.commit_decision(
+            self.decision(source, model_verdict, assessment, reason, relevant)
+        )
 
     def finish(self):
         gaps = self.coverage_gaps()
         if gaps:
             raise ToolInputError("coverage", "Покрытие неполное: " + "; ".join(gaps))
+        return {}
 
     def result(self, execution):
         rules = self.baseline
-        comparisons = list(self.decisions.values())
+        comparisons = [
+            self.decisions[ref] for ref in self.refs if ref in self.decisions
+        ]
         findings = list(rules["findings"])
+        # A rule's source owns the conflict. Other requirements in its evidence
+        # are not owners, and a missing item may cite the entire search scope.
+        conflicts = {}
+        for check in rules["comparisons"]:
+            source = check["source"]
+            if check["verdict"] == "conflict" and source in self.rule_disputes:
+                for ref in check["evidence"]:
+                    if ref in self.report_refs:
+                        conflicts.setdefault(source, []).append(ref)
         grouped = {}
         manual_count = 0
         for item in comparisons:
@@ -930,16 +1034,20 @@ class SemanticAuditTools(AuditTools):
                 code = "semantic_context"
             elif item["explanation"] == SOURCE_QUOTE_INCOMPLETE:
                 code = "semantic_source_quote"
-            finding = rejection_finding(
-                item["explanation"], [item["source"], *item["evidence"]]
-            )
+            # Extend only the final finding, never the vote or an empty proof.
+            source = item["source"]
+            refs = item["evidence"]
+            direct = conflicts.get(source) if refs else None
+            if direct and len(refs) < MAX_REFS:
+                refs = list(dict.fromkeys([*refs, *direct]))[:MAX_REFS]
+            finding = rejection_finding(item["explanation"], [source, *refs])
             finding["code"] = code
             if "scope" in item:
                 finding["scope"] = item["scope"]
-            if code == "semantic_requirement":
+            if item["assessment"] == "contradicted" or direct:
                 findings.append(finding)
             else:
-                grouped.setdefault(code, []).append(finding)
+                grouped.setdefault((code, item["explanation"]), []).append(finding)
         for group in grouped.values():
             finding = group[0]
             if len(group) > 1:
@@ -995,13 +1103,16 @@ def qwen_endpoint(base_url):
 
 
 class Qwen:
+    # Declarative capability for preflight. Every chat audit starts with classification.
+    classify_sources = True
+
     def __init__(
         self,
         base_url,
         model=DEFAULT_MODEL,
         timeout: float = 360,
         audit_timeout: float = 1500,
-        max_steps=20,
+        max_steps=MAX_STEPS,
     ):
         destination = qwen_endpoint(base_url)
         if destination is None:
@@ -1018,13 +1129,14 @@ class Qwen:
         if (
             not all(math.isfinite(value) for value in (timeout, audit_timeout))
             or min(timeout, audit_timeout, max_steps) <= 0
-            or max_steps > MAX_CALLS
+            or max_steps > MAX_STEPS
         ):
             raise ValueError("Некорректные лимиты аудита.")
         self.model = model
         self.timeout = timeout
         self.deadline = monotonic() + audit_timeout
         self.max_steps = max_steps
+        self.unsupported_formats = set()
 
     @classmethod
     def from_env(cls):
@@ -1039,7 +1151,7 @@ class Qwen:
             os.getenv("QWEN_MODEL", DEFAULT_MODEL),
             float(os.getenv("QWEN_REQUEST_TIMEOUT", "360")),
             float(os.getenv("AUDIT_TIMEOUT", "1500")),
-            int(os.getenv("AUDIT_MAX_STEPS", "20")),
+            int(os.getenv("AUDIT_MAX_STEPS", str(MAX_STEPS))),
         )
 
     def __call__(self, messages):
@@ -1054,16 +1166,31 @@ class Qwen:
         payload = {
             "model": self.model,
             "messages": messages,
-            "tools": TOOLS,
-            "tool_choice": "auto",
             "temperature": 0,
-            "max_tokens": 5500,
+            "max_tokens": getattr(messages, "max_tokens", MAX_OUTPUT),
             "chat_template_kwargs": {"enable_thinking": False},
         }
+        if any(m.get("role") == "tool" for m in messages):
+            payload.update(tools=TOOLS, tool_choice="auto")
+        if (
+            isinstance(messages, ReviewRequest)
+            and messages.response_format["type"] not in self.unsupported_formats
+        ):
+            payload["response_format"] = messages.response_format
+        if not check_budget(payload):
+            raise AuditInterrupted("Запрос превышает бюджет контекста Qwen.")
         deadline = min(self.deadline, monotonic() + self.timeout)
-        connection = self.connection(
-            self.host, self.port, timeout=min(remaining, self.timeout)
-        )
+        try:
+            return self._request(payload, deadline)
+        except SchemaUnavailable:
+            self.unsupported_formats.add(payload.pop("response_format")["type"])
+            return self._request(payload, deadline)
+
+    def _request(self, payload, deadline):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise AuditInterrupted("Истекло время запроса к Qwen.")
+        connection = self.connection(self.host, self.port, timeout=remaining)
         timer = None
         try:
             connection.connect()
@@ -1081,10 +1208,15 @@ class Qwen:
             connection.request(
                 "POST",
                 self.path,
-                json.dumps(payload, ensure_ascii=False).encode(),
+                encode(payload).encode(),
                 {"Content-Type": "application/json", "Host": self.host_header},
             )
             with connection.getresponse() as response:
+                if (
+                    response.status in (400, 415, 422, 501)
+                    and "response_format" in payload
+                ):
+                    raise SchemaUnavailable
                 if response.status != 200:
                     raise AuditError(
                         f"Qwen недоступна (HTTP {response.status}) или не ответила вовремя. "
@@ -1105,51 +1237,107 @@ class Qwen:
             connection.close()
         if monotonic() >= deadline:
             raise AuditInterrupted("Qwen не ответила в отведённое время.")
-        try:
-            message = json.loads(raw)["choices"][0]["message"]
-            if not isinstance(message, dict):
+
+        def checked(part):
+            # Явный отказ завершает аудит без повтора, даже если ответ выглядит полным.
+            if not isinstance(part, dict):
                 raise TypeError
-        except (ValueError, KeyError, TypeError, IndexError) as error:
-            raise AuditError(
+            if part.get("error") is not None:
+                raise AuditInterrupted("Сервер Qwen сообщил об ошибке.")
+            if part.get("refusal") not in (None, ""):
+                raise AuditInterrupted("Qwen отказалась от ответа.")
+            return part
+
+        try:
+            data = checked(parse_json(raw))
+            answer = checked(data["choices"][0])
+            finish = answer.get("finish_reason")
+            if finish == "length":
+                raise AuditInterrupted("Ответ Qwen обрезан по лимиту токенов.")
+            if finish not in (None, "stop", "tool_calls", "function_call"):
+                raise AuditInterrupted("Сервер Qwen не завершил ответ.")
+            return checked(answer["message"])
+        except (ValueError, KeyError, TypeError, IndexError, RecursionError) as error:
+            raise InvalidReply(
                 "Qwen вернула ответ в неожиданном формате. Повторите проверку."
             ) from error
-        return message
 
 
-def run_audit(documents, model, progress, trace=None):
+def run_audit(documents, model, progress, trace=None, *, strategy="reverse"):
     from .rules import run_rules
 
+    if strategy not in ("reverse", "checklist"):
+        raise ValueError("Неизвестная стратегия сверки.")
     tools = SemanticAuditTools(documents, run_rules(documents))
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": PROMPT},
-        {
-            "role": "user",
-            "content": "Проверь комплект. Файлы: "
-            + json.dumps([doc.meta() for doc in documents.values()], ensure_ascii=False)
-            + "\nНачни с read_document.",
-        },
-    ]
-    max_steps = getattr(model, "max_steps", 20)
+    max_steps = min(getattr(model, "max_steps", MAX_STEPS), MAX_STEPS)
+    checklist = ChecklistCycle(tools, max_steps) if strategy == "checklist" else None
+    cycle = checklist or Cycle(tools)
+    native = False
+    messages: list[dict[str, Any]] = []
+    step = 0
     executed = 0
     latest = []
     stalled = 0
     reason = "Достигнут лимит шагов Qwen."
     for step in range(1, max_steps + 1):
-        progress(
-            {
-                "step": step,
-                "max_steps": max_steps,
-                "tool_calls": executed,
-                "last_tools": latest,
-                "remaining": len(tools.remaining()),
-            }
-        )
+        if not native:
+            messages = cycle.request(step, final=step == max_steps)
+            if not messages:
+                reason = cycle.incomplete
+                break
+        update = {
+            "step": step,
+            "max_steps": max_steps,
+            "tool_calls": executed,
+            "last_tools": latest,
+            "remaining": len(tools.remaining()),
+        }
+        if checklist:
+            update["total"] = len(tools.expected)
+            if isinstance(messages, ReviewRequest):
+                update["stage"] = messages.stage
+        progress(update)
         try:
             message = model(messages)
+        except InvalidReply as error:
+            if not native and cycle.handle_response(
+                messages, None, trace, malformed=True
+            ):
+                continue
+            reason = cycle.incomplete or str(error)
+            break
+        except (OSError, HTTPException):
+            reason = "Связь с Qwen прервалась или истекло время ожидания."
+            if checklist:
+                checklist.request_error()
+            cycle.event("request", "error")
+            break
         except AuditError as error:
+            if checklist:
+                checklist.request_error()
+            cycle.event("request", "error")
             reason = str(error) or "Связь с Qwen прервалась во время смысловой сверки."
             break
-        calls = message.get("tool_calls")
+        if strategy == "reverse" and step == 1 and native_session(message):
+            native = True
+            messages = [
+                {"role": "system", "content": PROMPT},
+                {"role": "user", "content": "Проверь комплект через инструменты."},
+            ]
+        if not native:
+            ok = cycle.handle_response(messages, message, trace)
+            executed = cycle.calls
+            latest = [
+                {"name": event["action"], "status": event["status"]}
+                for event in cycle.trace
+                if event["step"] == step
+            ]
+            if not ok or cycle.done:
+                reason = cycle.incomplete
+                break
+            continue
+        cycle.step = step
+        calls = message.get("tool_calls") if isinstance(message, dict) else None
         if not isinstance(calls, list) or not calls:
             stalled += 1
             if stalled >= 2:
@@ -1219,6 +1407,7 @@ def run_audit(documents, model, progress, trace=None):
                     "Qwen tool %s decoded fields: %s", state["name"], ", ".join(repairs)
                 )
             latest.append(state)
+            cycle.event(state["name"], state["status"])
             messages.append(
                 {
                     "role": "tool",
@@ -1235,6 +1424,18 @@ def run_audit(documents, model, progress, trace=None):
         if stalled >= 2:
             reason = "Qwen повторяет действия без продвижения смысловой сверки."
             break
+    coverage = cycle.reader.coverage()
+    if not native:
+        for ref, decision in tools.decisions.items():
+            if "scope" in decision:
+                checked = len(tools.report) - len(cycle.reader.pending(ref))
+                decision["scope"]["fragments"] = checked
+                decision["scope"]["indexed"] = len(tools.report)
+                if checked < len(tools.report):
+                    decision["scope"]["pages"] = 0
+    if not reason:
+        reason = " ".join(tools.coverage_gaps())
+    cycle.event("finish", "partial" if reason else "complete")
     return tools.result(
         {
             "source": "qwen",
@@ -1242,6 +1443,9 @@ def run_audit(documents, model, progress, trace=None):
             "model": getattr(model, "model", "Qwen"),
             "steps": step,
             "tool_calls": executed,
+            "trace": cycle.trace,
+            **({"checklist": checklist.records} if checklist else {}),
+            **({"report_coverage": coverage} if not native else {}),
             **({"reason": reason} if reason else {}),
         }
     )
