@@ -5,6 +5,10 @@
 !auditor/retrieval.py
 !auditor/pair_review.py
 !auditor/archive.py
+!auditor/archive_checks.py
+!auditor/archive_compliance.py
+!auditor/archive_images.py
+!auditor/archive_links.py
 !auditor/expense_evidence.py
 !auditor/table_formats.py
 !auditor/documents.py

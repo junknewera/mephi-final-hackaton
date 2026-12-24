@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import localcontext
 
+from auditor.archive_checks import extract_period, run_archive_checks
+from auditor.archive_compliance import run_archive_compliance
+from auditor.archive_images import check_images
+from auditor.archive_links import check_links
 from auditor.documents import (
     ARCHIVE_ROLES,
     PRIMARY_ROLES,
@@ -29,7 +33,6 @@ from auditor.rules_fields import (
     fallback,
     matching_lines,
     parse_date,
-    parse_period,
     payment_basis,
     primary_reference,
 )
@@ -57,17 +60,12 @@ MONTH_NAMES: list[str] = [
 ]
 MONTH = "|".join(MONTH_NAMES)
 IN_MONTH = {name[:-1] + "е": n for n, name in enumerate(MONTHS, 1)}
-BILL_MONTH = re.compile(rf"\bв ({'|'.join(IN_MONTH)}) (\d{{4}})\b")
 SCHEDULE = re.compile(rf"({MONTH}) месяц (\d{{1,2}}) ({CASH})")
 SIGN = rf"(?:{NUM_SIGN}|номер|n)"
 REFERENCE = re.compile(
     r"\bдоговор(?:а|у|ом|е)?(?: (?:об оказании услуг|(?:возмездного )?оказания услуг"
     r"|на (?:оказание услуг|выполнение работ)|подряда|поставки))? *:? *"
     rf"(?:от ({DATE}) *{SIGN} *({CONTRACT_ID})|{SIGN} *({CONTRACT_ID})(?: от ({DATE}))?)"
-)
-WINDOW = re.compile(
-    rf"(?:\b(?:отчетный )?период(?: оказания услуг| выполнения работ)?"
-    rf"|\bфактический срок оказания услуг) *:? *((?:с )?{DATE} *(?:по|до|-) *{DATE})"
 )
 CONTRACT_PRICE = re.compile(r"\b(?:цена|сумма|стоимость) (?:настоящего )?договора\b")
 PAYABLE = re.compile(r"\bсумма,? подлежащая (?:уплате исполнителю|оплате)\b")
@@ -219,33 +217,7 @@ def month_period(year, month):
 
 
 def period(rows, role):
-    found = []
-    for i, row in enumerate(rows):
-        if "период" in row.text or "фактический срок" in row.text:
-            match = WINDOW.search(row.text)
-            refs = (row.ref,)
-            if not match and i + 1 < len(rows) and rows[i + 1].page == row.page:
-                match = WINDOW.search(row.text + " " + rows[i + 1].text)
-                refs = tuple(dict.fromkeys((row.ref, rows[i + 1].ref)))
-            if match:
-                try:
-                    found.append(Field(parse_period(match[1]), refs))
-                except ValueError:
-                    found.append(row.field(None))
-        if role in {"financial", "report", "invoice", "act"}:
-            for match in re.finditer(
-                rf"\b(?:за|(?:отчетный )?период *:?) ({MONTH}) (\d{{4}})\b", row.text
-            ):
-                month, year = MONTH_NAMES.index(match[1]) + 1, int(match[2])
-                if year:
-                    found.append(row.field(month_period(year, month)))
-        if role == "invoice":
-            for month_name, year_text in BILL_MONTH.findall(row.text):
-                if int(year_text):
-                    found.append(
-                        row.field(month_period(int(year_text), IN_MONTH[month_name]))
-                    )
-    return single(found)
+    return extract_period(rows, role)
 
 
 EVENT_DAY = re.compile(
@@ -911,9 +883,12 @@ def run_archive(docs: dict[str, Document]) -> dict:
             recommendation="Уточнить реквизиты по оригиналам. Совпадение ссылок в отчётах само по себе не подтверждает номер договора.",
         )
     periods = {
-        role: period(rows[role] if role == "act" else covers[role], role)
-        for role in refs
-        if role != "contract"
+        role: extract_period(
+            rows[role] if role in {"act", "invoice", "upd", "payment"} else covers[role],
+            role,
+        )
+        for role in (*ARCHIVE_ROLES, *PRIMARY_ROLES)
+        if role in docs and role != "contract"
     }
     compare_fields(result, "archive_period", "Отчётный период", periods)
     events = {role: event_dates(rows[role]) for role in ("contract", "report")}
@@ -969,6 +944,7 @@ def run_archive(docs: dict[str, Document]) -> dict:
                     [agreed],
                     ledger_total,
                 )
+        totals = {"financial": financial, "report": report}
         check_primary(
             result,
             rows,
@@ -976,12 +952,17 @@ def run_archive(docs: dict[str, Document]) -> dict:
             periods,
             ledger_total,
             credit,
-            {"financial": financial, "report": report},
+            totals,
         )
         check_expense_evidence(result, docs["financial"])
+        run_archive_checks(result, docs, rows, periods)
+        check_links(result, docs, rows, periods)
+        check_images(result, docs, rows, periods)
+        run_archive_compliance(result, docs, rows, periods, totals)
     output = result.finish()
     output["execution"]["reason"] = (
-        "Сверка частичная. В покрытии учтены фрагменты, участвовавшие хотя бы в одной сверке. "
-        "Содержание работ, изображения, распознанный текст сканов и комплектность приложений проверьте вручную."
+        "Сверка частичная. В покрытии учтены фрагменты, участвовавшие хотя бы в одной сверке "
+        "(реквизиты, периоды, суммы, ссылки, даты в подписях к фотографиям и явные аномалии отчёта). "
+        "Смысловое содержание работ, распознанный текст сканов и комплектность приложений проверьте вручную."
     )
     return output

@@ -1,7 +1,10 @@
+import hashlib
 import io
 import os
 import posixpath
 import re
+import shutil
+import struct
 import subprocess
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -44,6 +47,49 @@ MAX_TEXT = 240_000
 MAX_PART_TEXT = 9_000
 MAX_PDF_SECONDS = 180
 MAX_SCAN_BYTES = 64 * 1024**2
+ARCHIVE_IMAGE_OCR_SECONDS = 35.0
+ARCHIVE_IMAGE_CALL_TIMEOUT = 8.0
+MAX_ARCHIVE_IMAGES = 32
+MAX_ARCHIVE_IMAGES_PER_PAGE = 4
+MAX_ARCHIVE_IMAGE_PIXELS = 25_000_000
+MAX_ARCHIVE_IMAGE_SIDE = 8_000
+MAX_ARCHIVE_IMAGE_BYTES = 8 * 1024**2
+MIN_ARCHIVE_IMAGE_WIDTH = 160
+MIN_ARCHIVE_IMAGE_HEIGHT = 80
+MIN_ARCHIVE_IMAGE_PIXELS = 25_000
+MAX_ARCHIVE_IMAGE_ASPECT = 10.0
+MAX_ARCHIVE_IMAGE_FRAGMENTS = 200
+MAX_ARCHIVE_IMAGE_TEXT = 40_000
+ARCHIVE_FINANCIAL_OCR_SECONDS = 25.0
+MAX_ARCHIVE_FINANCIAL_PAGES = 20
+MAX_FINANCIAL_SPARSE_LINES = 3
+MAX_FINANCIAL_SPARSE_CHARS = 160
+MAX_FINANCIAL_EDO_LINES = 15
+MAX_FINANCIAL_EDO_CHARS = 1_200
+MIN_FINANCIAL_RASTER_SIDE = 600
+MIN_FINANCIAL_RASTER_PIXELS = 500_000
+MAX_FINANCIAL_TOP_PIXELS = 50_000_000
+MAX_FINANCIAL_TOP_SIDE = 10_000
+_EDO_ID_RE = re.compile(
+    r"(?:идентификатор|сертификат|отпечаток|владелец|\bguid\b|\buuid\b"
+    r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+    re.IGNORECASE,
+)
+_EDO_SIGN_RE = re.compile(r"(?:подпис\w*|\bэцп\b|\bукэп\b|\bкэп\b|\bэп\b)", re.IGNORECASE)
+_EDO_ELEC_RE = re.compile(
+    r"(?:подписан\w*|электронн\w*|\bэдо\b|квалифицированн\w*)", re.IGNORECASE
+)
+_FINANCIAL_CONTENT_RE = re.compile(
+    r"\b(?:итого|всего|калькуляц\w*|фактическ\w*|табел\w*|к\s+оплате|сумм\w*"
+    r"|стоимост\w*|расход\w*|затрат\w*|руб(?:л\w*|\.)?|ндс|коп(?:е\w*|\.)?"
+    r"|выполненн\w*\s+работ|оказанн\w*\s+услуг)\b",
+    re.IGNORECASE,
+)
+_PDFIMAGES_ROW = re.compile(
+    r"^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d{1,7})\s+(\d{1,7})"
+    r"(?:\s+\S+\s+\d+\s+\d+\s+\S+\s+\S+\s+(\d+|-)\s+(?:\d+|-))?",
+    re.MULTILINE,
+)
 
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -752,14 +798,391 @@ def _budget_scan(
     return rows or scanned
 
 
+def _parse_pdfimages_list(listing):
+    by_page = {}
+    object_pages = {}
+    for match in _PDFIMAGES_ROW.finditer(listing or ""):
+        page = int(match[1])
+        kind = match[3]
+        width, height = int(match[4]), int(match[5])
+        raw_obj = match[6]
+        obj_id = int(raw_obj) if raw_obj and raw_obj.isdigit() else None
+        by_page.setdefault(page, []).append((kind, width, height, obj_id))
+        if kind == "image" and obj_id:
+            object_pages.setdefault(obj_id, set()).add(page)
+    return by_page, object_pages
+
+
+def _image_dimensions(raw: bytes) -> tuple[int, int] | None:
+    if raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 24:
+        return struct.unpack(">II", raw[16:24])
+    if raw[:2] == b"\xff\xd8":
+        i = 2
+        length = len(raw)
+        while i + 4 <= length:
+            if raw[i] != 0xFF:
+                i += 1
+                continue
+            while i < length and raw[i] == 0xFF:
+                i += 1
+            if i >= length:
+                break
+            marker = raw[i]
+            i += 1
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                continue
+            if i + 2 > length:
+                break
+            seg_len = struct.unpack(">H", raw[i : i + 2])[0]
+            if seg_len < 2 or i + seg_len > length:
+                break
+            if marker in (
+                0xC0,
+                0xC1,
+                0xC2,
+                0xC3,
+                0xC5,
+                0xC6,
+                0xC7,
+                0xC9,
+                0xCA,
+                0xCB,
+                0xCD,
+                0xCE,
+                0xCF,
+            ) and seg_len >= 7:
+                height, width = struct.unpack(">HH", raw[i + 3 : i + 7])
+                return width, height
+            i += seg_len
+    return None
+
+
+def _image_qualifies(width: int, height: int) -> bool:
+    if width < MIN_ARCHIVE_IMAGE_WIDTH or height < MIN_ARCHIVE_IMAGE_HEIGHT:
+        return False
+    if max(width, height) > MAX_ARCHIVE_IMAGE_SIDE:
+        return False
+    pixels = width * height
+    if not MIN_ARCHIVE_IMAGE_PIXELS <= pixels <= MAX_ARCHIVE_IMAGE_PIXELS:
+        return False
+    return max(width / height, height / width) <= MAX_ARCHIVE_IMAGE_ASPECT
+
+
+@dataclass
+class _ArchiveImageBudget:
+    deadline: float
+    max_fragments: int
+    max_text: int
+    attempts: int = 0
+    bytes_read: int = 0
+    fragments_emitted: int = 0
+    text_emitted: int = 0
+    seen_hashes: set[bytes] = field(default_factory=set)
+    ocr_unavailable: bool = False
+
+    def remaining(self) -> float:
+        return self.deadline - monotonic()
+
+
+def _archive_report_images(
+    page, layer, path, by_page, object_pages, budget: _ArchiveImageBudget
+):
+    if (
+        budget.ocr_unavailable
+        or budget.attempts >= MAX_ARCHIVE_IMAGES
+        or budget.fragments_emitted >= budget.max_fragments
+        or budget.remaining() <= 0.5
+    ):
+        return []
+    entries = by_page.get(page, ())
+    if not entries:
+        return []
+    # Защита от тяжёлых растров / decompression bomb до извлечения со страницы.
+    if any(
+        w * h > MAX_ARCHIVE_IMAGE_PIXELS or max(w, h) > MAX_ARCHIVE_IMAGE_SIDE
+        for _, w, h, _ in entries
+    ):
+        return []
+    candidates_meta = [
+        (w, h)
+        for kind, w, h, obj_id in entries
+        if kind == "image"
+        and _image_qualifies(w, h)
+        and not (
+            obj_id
+            and (
+                len(object_pages.get(obj_id, ())) >= 3
+                or (len(object_pages.get(obj_id, ())) >= 2 and w * h < 150_000)
+            )
+        )
+    ]
+    if not candidates_meta:
+        return []
+    page_dir = path.parent / f"archive-img-{page}"
+    page_dir.mkdir(exist_ok=True)
+    fragments = []
+    try:
+        try:
+            command(
+                "pdfimages",
+                "-f",
+                str(page),
+                "-l",
+                str(page),
+                "-png",
+                "-j",
+                str(path),
+                str(page_dir / "img"),
+                timeout=min(ARCHIVE_IMAGE_CALL_TIMEOUT, budget.remaining()),
+            )
+        except (DocumentError, OSError):
+            return []
+        files = []
+        for idx, file_path in enumerate(sorted(page_dir.iterdir()), 1):
+            if file_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}:
+                continue
+            try:
+                size = file_path.stat().st_size
+                if size <= 0 or size > MAX_ARCHIVE_IMAGE_BYTES:
+                    continue
+                raw = file_path.read_bytes()
+            except OSError:
+                continue
+            dims = _image_dimensions(raw)
+            if dims is not None and not _image_qualifies(*dims):
+                continue
+            digest = hashlib.sha256(raw).digest()
+            if digest in budget.seen_hashes:
+                continue
+            area = dims[0] * dims[1] if dims is not None else size
+            files.append((area, idx, file_path, digest, size))
+        if len(files) > MAX_ARCHIVE_IMAGES_PER_PAGE:
+            files = sorted(
+                sorted(files, key=lambda item: item[0], reverse=True)[
+                    :MAX_ARCHIVE_IMAGES_PER_PAGE
+                ],
+                key=lambda item: item[1],
+            )
+        for _, img_num, file_path, digest, size in files:
+            if (
+                budget.ocr_unavailable
+                or budget.attempts >= MAX_ARCHIVE_IMAGES
+                or budget.fragments_emitted >= budget.max_fragments
+                or budget.bytes_read + size > MAX_SCAN_BYTES
+            ):
+                break
+            left = budget.remaining()
+            if left <= 0.5:
+                break
+            budget.seen_hashes.add(digest)
+            budget.bytes_read += size
+            budget.attempts += 1
+            try:
+                recognized = command(
+                    "tesseract",
+                    str(file_path),
+                    "stdout",
+                    "-l",
+                    "rus+eng",
+                    "--psm",
+                    "3",
+                    timeout=min(ARCHIVE_IMAGE_CALL_TIMEOUT, left),
+                )
+            except DocumentError as error:
+                if isinstance(error.__cause__, FileNotFoundError):
+                    budget.ocr_unavailable = True
+                    break
+                continue
+            except OSError:
+                budget.ocr_unavailable = True
+                break
+            extra = ocr_layer(recognized, layer)
+            for block_idx, block in enumerate(pdf_blocks(extra), 1):
+                if (
+                    len(block) > MAX_PART_TEXT
+                    or budget.fragments_emitted >= budget.max_fragments
+                    or budget.text_emitted + len(block) > budget.max_text
+                ):
+                    break
+                budget.fragments_emitted += 1
+                budget.text_emitted += len(block)
+                fragments.append(
+                    Fragment(
+                        f"report:{page}:img{img_num}:{block_idx}",
+                        f"стр. {page}, иллюстрация {img_num}, фрагмент {block_idx}",
+                        block,
+                        page=page,
+                        ocr=True,
+                    )
+                )
+    finally:
+        shutil.rmtree(page_dir, ignore_errors=True)
+    return fragments
+
+
+def _is_sparse_financial_layer(layer: str) -> bool:
+    lines = [line.strip() for line in layer.splitlines() if line.strip()]
+    if not lines:
+        return False
+    joined = " ".join(lines)
+    if len(lines) <= MAX_FINANCIAL_SPARSE_LINES and len(joined) <= MAX_FINANCIAL_SPARSE_CHARS:
+        return True
+    if len(lines) <= MAX_FINANCIAL_EDO_LINES and len(joined) <= MAX_FINANCIAL_EDO_CHARS:
+        return (
+            bool(_EDO_ID_RE.search(joined))
+            and bool(_EDO_SIGN_RE.search(joined))
+            and bool(_EDO_ELEC_RE.search(joined))
+            and not _FINANCIAL_CONTENT_RE.search(joined)
+        )
+    return False
+
+
+def _archive_financial_top_ocr(
+    page, layer, path, by_page, budget: _ArchiveImageBudget
+):
+    if (
+        budget.ocr_unavailable
+        or budget.attempts >= MAX_ARCHIVE_FINANCIAL_PAGES
+        or budget.fragments_emitted >= budget.max_fragments
+        or budget.remaining() <= 0.5
+        or not _is_sparse_financial_layer(layer)
+    ):
+        return []
+    entries = by_page.get(page, ())
+    if not entries:
+        return []
+    # Для ограниченного рендера верхней полоски pdftoppm допускаем сканы 400-600 dpi
+    # до 50 Мп и стороны до 10 000 пикс., но отсекаем более тяжёлые растры.
+    if any(
+        w * h > MAX_FINANCIAL_TOP_PIXELS or max(w, h) > MAX_FINANCIAL_TOP_SIDE
+        for _, w, h, _ in entries
+    ):
+        return []
+    has_large_raster = any(
+        kind == "image"
+        and w >= MIN_FINANCIAL_RASTER_SIDE
+        and h >= MIN_FINANCIAL_RASTER_SIDE
+        and w * h >= MIN_FINANCIAL_RASTER_PIXELS
+        for kind, w, h, _ in entries
+    )
+    if not has_large_raster:
+        return []
+    prefix = path.with_name(f"financial-top-{page}")
+    top_png = prefix.with_suffix(".png")
+    fragments = []
+    try:
+        left = budget.remaining()
+        if left <= 0.5:
+            return []
+        try:
+            command(
+                "pdftoppm",
+                "-f",
+                str(page),
+                "-l",
+                str(page),
+                "-scale-to",
+                "2300",
+                "-H",
+                "620",
+                "-png",
+                "-singlefile",
+                str(path),
+                str(prefix),
+                timeout=min(ARCHIVE_IMAGE_CALL_TIMEOUT, left),
+            )
+            size = top_png.stat().st_size
+        except (DocumentError, OSError):
+            return []
+        if (
+            size <= 0
+            or size > MAX_ARCHIVE_IMAGE_BYTES
+            or budget.bytes_read + size > MAX_SCAN_BYTES
+        ):
+            return []
+        left = budget.remaining()
+        if left <= 0.5:
+            return []
+        budget.bytes_read += size
+        budget.attempts += 1
+        try:
+            recognized = command(
+                "tesseract",
+                str(top_png),
+                "stdout",
+                "-l",
+                "rus+eng",
+                "--psm",
+                "6",
+                timeout=min(ARCHIVE_IMAGE_CALL_TIMEOUT, left),
+            )
+        except DocumentError as error:
+            if isinstance(error.__cause__, FileNotFoundError):
+                budget.ocr_unavailable = True
+            return []
+        except OSError:
+            budget.ocr_unavailable = True
+            return []
+        extra = ocr_layer(recognized, layer)
+        for block_idx, block in enumerate(pdf_blocks(extra), 1):
+            if (
+                len(block) > MAX_PART_TEXT
+                or budget.fragments_emitted >= budget.max_fragments
+                or budget.text_emitted + len(block) > budget.max_text
+            ):
+                break
+            budget.fragments_emitted += 1
+            budget.text_emitted += len(block)
+            fragments.append(
+                Fragment(
+                    f"financial:{page}:top:{block_idx}",
+                    f"стр. {page}, верх скана, фрагмент {block_idx}",
+                    block,
+                    page=page,
+                    ocr=True,
+                )
+            )
+    finally:
+        top_png.unlink(missing_ok=True)
+    return fragments
+
+
 def pdf_fragments(
-    document, pages, path, run, page_ocr, archive, *, small_scans=(), advise_grid=None
+    document,
+    pages,
+    path,
+    run,
+    page_ocr,
+    archive,
+    *,
+    small_scans=(),
+    advise_grid=None,
+    image_listing="",
+    pdf_deadline=None,
 ):
     role = document.role
     scan_bytes = 0
-    for page, layer in enumerate(pages, 1):
-        native = pdf_blocks(layer)
+    native_pages = [pdf_blocks(layer) for layer in pages]
+    img_by_page = img_obj_pages = None
+    img_budget = None
+    if archive and role in {"report", "financial"} and document.raster_pages:
+        img_by_page, img_obj_pages = _parse_pdfimages_list(image_listing)
+        native_count = sum(len(items) for items in native_pages)
+        native_text = sum(len(block) for items in native_pages for block in items)
+        max_img_frags = max(0, min(MAX_ARCHIVE_IMAGE_FRAGMENTS, MAX_FRAGMENTS - native_count))
+        max_img_text = max(0, min(MAX_ARCHIVE_IMAGE_TEXT, MAX_TEXT - native_text))
+        seconds = (
+            ARCHIVE_IMAGE_OCR_SECONDS
+            if role == "report"
+            else ARCHIVE_FINANCIAL_OCR_SECONDS
+        )
+        img_deadline = monotonic() + seconds
+        if pdf_deadline is not None:
+            img_deadline = min(img_deadline, pdf_deadline)
+        img_budget = _ArchiveImageBudget(img_deadline, max_img_frags, max_img_text)
+    for page, (layer, native) in enumerate(zip(pages, native_pages), 1):
         blocks = [(block, False) for block in native]
+        image_fragments = []
         raster = page in document.raster_pages
         recognized = ""
         tsv = None
@@ -768,6 +1191,14 @@ def pdf_fragments(
         # себе не заменяет текст, а пропущенный растр остаётся непроверенным.
         if archive and raster and native and any(c.isalpha() for c in layer):
             document.unverified_raster_pages.add(page)
+            if role == "report" and img_budget is not None:
+                image_fragments = _archive_report_images(
+                    page, layer, path, img_by_page, img_obj_pages, img_budget
+                )
+            elif role == "financial" and img_budget is not None:
+                image_fragments = _archive_financial_top_ocr(
+                    page, layer, path, img_by_page, img_budget
+                )
         elif not native or raster:
             prefix = path.with_name(f"scan-{page}")
             run(
@@ -837,6 +1268,8 @@ def pdf_fragments(
                 page=page,
                 ocr=ocr,
             )
+        if image_fragments:
+            yield from image_fragments
         if role == "budget":
             from .table_formats import pdf_table_rows
 
@@ -919,6 +1352,8 @@ def pdf(data, role, name, page_ocr=None, *, archive=False, advise_grid=None):
                 archive,
                 small_scans=small,
                 advise_grid=advise_grid,
+                image_listing=listing,
+                pdf_deadline=deadline,
             )
         )
         remaining()

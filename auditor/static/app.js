@@ -340,9 +340,11 @@ function normalizeName(name) {
 
 function matchType(name) {
   const stem = " " + normalizeName(name.slice(0, name.lastIndexOf("."))) + " ";
+  const hasUpd = stem.includes(" упд ") || stem.includes(" upd ");
+  const effective = hasUpd ? stem.replace(/(?<= )счет[а-я]* фактур[а-я]*(?= )/g, "") : stem;
   const matches = fileTypes.filter((type) =>
     [type.key !== "report" && type.key, type.label, type.archiveLabel, ...(type.aliases || [])].some((alias) =>
-      alias && stem.includes(" " + normalizeName(alias) + " ")));
+      alias && effective.includes(" " + normalizeName(alias) + " ")));
   if (matches.length) return matches.length === 1 ? matches[0].key : "";
   return stem.includes(" отчет ") || stem.includes(" report ") ? "report" : "";
 }
